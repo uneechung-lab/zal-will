@@ -3,12 +3,12 @@ const path = require('node:path');
 const os = require('node:os');
 const zlib = require('node:zlib');
 
-const TMP_STORE_PATH = path.join(os.tmpdir(), 'zalwill-vercel-store-v32.json');
+const TMP_STORE_PATH = path.join(os.tmpdir(), 'zalwill-vercel-store-v33.json');
 
 function getInitialStore() {
   return {
     users: [
-      { id: 'u_master', name: '조성현 상무', title: '금융사업본부장 (임원/부서장)', department: '금융IT사업본부', role_group: 'MASTER', linked_profile_id: null, perm_all_profiles: 1, perm_pm_pl: 1, perm_interviewer: 1, perm_sensitive_info: 1 },
+      { id: 'u_master', name: '조성현 전무', title: '금융사업본부장 (임원/부서장)', department: '금융IT사업본부', role_group: 'MASTER', linked_profile_id: null, perm_all_profiles: 1, perm_pm_pl: 1, perm_interviewer: 1, perm_sensitive_info: 1 },
       { id: 'u_manager', name: '김지영 이사', title: '제안PM / 인력소싱 관리자', department: '전략제안·소싱팀', role_group: 'MANAGER', linked_profile_id: null, perm_all_profiles: 1, perm_pm_pl: 1, perm_interviewer: 1, perm_sensitive_info: 1 },
       { id: 'u_internal_pl', name: '정윤희 부장', title: '정규직 (UI/UX 기획 PL)', department: 'UI/UX전략팀', role_group: 'INTERNAL', linked_profile_id: 'p_1', perm_all_profiles: 1, perm_pm_pl: 1, perm_interviewer: 1, perm_sensitive_info: 0 },
       { id: 'u_internal_dev', name: '신은숙 부장', title: '전문계약직 (백엔드 개발)', department: '코어뱅킹팀', role_group: 'INTERNAL', linked_profile_id: 'p_3', perm_all_profiles: 0, perm_pm_pl: 0, perm_interviewer: 0, perm_sensitive_info: 0 },
@@ -649,7 +649,7 @@ function getInitialStore() {
         career_highlight: '교보생명 퇴직연금 코어 시스템 고도화 (배치/정산 선임개발, 2025.02 ~ 2026.11)',
         tech_grade: '중급', skills: ['Java', 'Spring Batch', 'Oracle', 'ProFrame', 'BXM', '대용량정산'], domains: ['퇴직연금', '계정계 코어'],
         status: '인터뷰 예정', final_result: '', interview_date: '2026-11-16 14:00', interview_method: '화상(Zoom/Teams)',
-        interviewer_user_id: 'u_master', interviewer_name: '조성현 상무', template_id: 'tpl_pension_batch',
+        interviewer_user_id: 'u_master', interviewer_name: '조성현 전무', template_id: 'tpl_pension_batch',
         checklist_results: [], competency_scores: null, interviewer_evaluations: [],
         total_score: 0, interviewer_opinion: '', final_decision_note: '', verified: true, favorite: true, created_at: '2026-11-12'
       },
@@ -664,7 +664,7 @@ function getInitialStore() {
         career_highlight: '카카오뱅크 개인형IRP/퇴직연금 모바일 채널 개편 (프론트엔드 리드, 2025.01 ~ 2026.10)',
         tech_grade: '고급', skills: ['React', 'TypeScript', 'WebSquare', 'Spring Boot', 'Next.js'], domains: ['마이데이터', '채널계', '퇴직연금'],
         status: '평가 완료', final_result: '', interview_date: '2026-11-13 10:00', interview_method: '화상(Zoom/Teams)',
-        interviewer_user_id: 'u_master', interviewer_name: '조성현 상무', template_id: 'tpl_channel_front',
+        interviewer_user_id: 'u_master', interviewer_name: '조성현 전무', template_id: 'tpl_channel_front',
         checklist_results: [
           { question: '개인형IRP 비대면 계좌개설 UI 플로우 구현 경험', score: 5, checked: true, note: '카카오뱅크 IRP 비대면 개설 리딩' },
           { question: 'React/TypeScript 및 WebSquare5 연동 역량', score: 4.5, checked: true, note: '즉시 투입 가능' },
@@ -680,7 +680,7 @@ function getInitialStore() {
           communication_note: '기획·디자인·백엔드 파트 간 인터페이스 조율 및 소통 태도 매우 우수'
         },
         interviewer_evaluations: [
-          { interviewer_id: 'u_master', interviewer_name: '조성현 상무', role: '총괄 면접관', score: 4.8, comment: '비대면 퇴직연금/IRP 채널 경험이 매우 탁월함. 즉시 선발 강력 추천.', date: '2026-11-13 11:10' },
+          { interviewer_id: 'u_master', interviewer_name: '조성현 전무', role: '총괄 면접관', score: 4.8, comment: '비대면 퇴직연금/IRP 채널 경험이 매우 탁월함. 즉시 선발 강력 추천.', date: '2026-11-13 11:10' },
           { interviewer_id: 'u_internal_pl', interviewer_name: '정윤희 부장', role: '기술·기획 배석', score: 4.8, comment: '금융 채널 UI 컴포넌트 설계 및 현업 피드백 대응력이 검증됨.', date: '2026-11-13 11:05' }
         ],
         total_score: 4.8, interviewer_opinion: '비대면 퇴직연금/IRP 채널 경험이 매우 탁월함. 즉시 선발 강력 추천.',
@@ -697,7 +697,7 @@ function getInitialStore() {
         career_highlight: 'NH농협은행 퇴직연금 디폴트옵션 및 수수료 정산 구축 (배치 선임개발, 2024.05 ~ 2026.10)',
         tech_grade: '특급', skills: ['Java', 'Spring Batch', 'Oracle', 'SQL튜닝', 'ProFrame'], domains: ['퇴직연금', '계정계 코어'],
         status: '평가 완료', final_result: '', interview_date: '2026-11-13 15:00', interview_method: '화상(Zoom/Teams)',
-        interviewer_user_id: 'u_master', interviewer_name: '조성현 상무', template_id: 'tpl_pension_batch',
+        interviewer_user_id: 'u_master', interviewer_name: '조성현 전무', template_id: 'tpl_pension_batch',
         checklist_results: [
           { question: 'DB/DC/IRP 제도별 퇴직연금 부담금 산출 및 수수료 정산 배치 설계 경험이 있는가?', score: 4.5, checked: true, note: '농협·우리은행 디폴트옵션 정산 배치 직접 구현' },
           { question: 'Spring Batch Chunk/Tasklet 대용량 처리 시 데드락 및 재처리 아키텍처를 설명할 수 있는가?', score: 4.5, checked: true, note: 'Skip/Retry 및 일마감 재시작 설계 이해도 우수' },
@@ -713,7 +713,7 @@ function getInitialStore() {
           communication_note: '배치 장애 대응 및 PL·동료 간 이슈 공유 태도가 침착하고 신뢰감 있음'
         },
         interviewer_evaluations: [
-          { interviewer_id: 'u_master', interviewer_name: '조성현 상무', role: '총괄 면접관', score: 4.6, comment: '당사 프로젝트 수행 이력은 없으나, 타사 퇴직연금 배치 경험과 직무·성향 인터뷰 평가 결과가 우수하여 신규 투입 추천함.', date: '2026-11-13 16:00' }
+          { interviewer_id: 'u_master', interviewer_name: '조성현 전무', role: '총괄 면접관', score: 4.6, comment: '당사 프로젝트 수행 이력은 없으나, 타사 퇴직연금 배치 경험과 직무·성향 인터뷰 평가 결과가 우수하여 신규 투입 추천함.', date: '2026-11-13 16:00' }
         ],
         total_score: 4.6, interviewer_opinion: '당사 프로젝트 수행 이력은 없으나, 타사 퇴직연금 배치 경험과 직무·성향 인터뷰 평가 결과가 우수하여 신규 투입 추천함.',
         final_decision_note: '신규 협력사 특급 배치 개발자로 기술 검증 통과. 단가 협의 및 최종 선발 결정 대기.', verified: false, favorite: false, created_at: '2026-11-12'
@@ -744,7 +744,7 @@ function getInitialStore() {
         career_highlight: '기업은행 퇴직연금 비대면 운용지시 및 정산 개선 (백엔드/배치 개발, 2024.04 ~ 2026.09)',
         tech_grade: '고급', skills: ['Java', 'Spring Boot', 'Spring Batch', 'Oracle'], domains: ['퇴직연금', '수신/신탁'],
         status: '인터뷰 예정', final_result: '', interview_date: '2026-11-19 15:00', interview_method: '화상(Zoom/Teams)',
-        interviewer_user_id: 'u_master', interviewer_name: '조성현 상무', template_id: 'tpl_pension_batch',
+        interviewer_user_id: 'u_master', interviewer_name: '조성현 전무', template_id: 'tpl_pension_batch',
         checklist_results: [], competency_scores: null, interviewer_evaluations: [],
         total_score: 0, interviewer_opinion: '', final_decision_note: '', verified: false, favorite: false, created_at: '2026-11-14'
       },
@@ -809,7 +809,7 @@ function getInitialStore() {
         ],
         total_score: 4.7, interviewer_opinion: '채권 시가평가 및 대외 전문 연동 실무 역량이 검증되어 KB증권 프로젝트 우선 선발 적임자로 평가함.',
         final_decision_note: '기술 검증 결과(4.7점) 및 도메인 적합도가 우수하여 최종 선정 확정. 통합 인재 DB에 기검증 인력으로 자산화 연동 완료.',
-        decided_by: '조성현 상무', decided_at: '2026-11-13', verified: true, favorite: false, created_at: '2026-11-11'
+        decided_by: '조성현 전무', decided_at: '2026-11-13', verified: true, favorite: false, created_at: '2026-11-11'
       }
     ],
     notifications: [
@@ -2339,13 +2339,13 @@ module.exports = async (req, res) => {
         inv.status = '최종 결과';
         inv.final_result = '보류';
         inv.final_decision_note = body.doc_review_note || '서류 검토 단계 보류 처리';
-        inv.decided_by = currentUser?.name || '조성현 상무';
+        inv.decided_by = currentUser?.name || '조성현 전무';
         inv.decided_at = new Date().toISOString().slice(0, 10);
       } else if (body.decision === 'REJECT') {
         inv.status = '최종 결과';
         inv.final_result = '불합격';
         inv.final_decision_note = body.doc_review_note || '서류 검토 단계 불합격 처리';
-        inv.decided_by = currentUser?.name || '조성현 상무';
+        inv.decided_by = currentUser?.name || '조성현 전무';
         inv.decided_at = new Date().toISOString().slice(0, 10);
       }
       saveStore(store);
@@ -2388,7 +2388,7 @@ module.exports = async (req, res) => {
       inv.interview_date = body.interview_date || '2026-11-21 14:00';
       inv.interview_method = body.interview_method || '화상(Zoom/Teams)';
       inv.interviewer_user_id = body.interviewer_user_id || 'u_master';
-      inv.interviewer_name = interviewer ? interviewer.name : '조성현 상무';
+      inv.interviewer_name = interviewer ? interviewer.name : '조성현 전무';
       inv.template_id = body.template_id || inv.template_id || 'tpl_pension_batch';
       inv.invite_message = body.invite_message || '';
     } else {
@@ -2419,7 +2419,7 @@ module.exports = async (req, res) => {
         interview_date: body.interview_date || '2026-11-21 14:00',
         interview_method: body.interview_method || '화상(Zoom/Teams)',
         interviewer_user_id: body.interviewer_user_id || 'u_master',
-        interviewer_name: interviewer ? interviewer.name : '조성현 상무',
+        interviewer_name: interviewer ? interviewer.name : '조성현 전무',
         template_id: body.template_id || 'tpl_pension_batch',
         invite_message: body.invite_message || '',
         checklist_results: [],
@@ -2478,7 +2478,7 @@ module.exports = async (req, res) => {
       inv.interviewer_opinion = body.interviewer_opinion || inv.interviewer_opinion;
 
       const evalAuthorId = currentUser?.id || inv.interviewer_user_id || 'u_master';
-      const evalAuthorName = currentUser?.name || inv.interviewer_name || '조성현 상무';
+      const evalAuthorName = currentUser?.name || inv.interviewer_name || '조성현 전무';
       const evalAuthorRole = currentUser?.role_group === 'MASTER' ? '총괄 면접관' : currentUser?.role_group === 'MANAGER' ? '소싱·기술 면접관' : '기술 면접관(PL)';
       const nowTime = new Date().toISOString().slice(0, 16).replace('T', ' ');
       const existingEvals = Array.isArray(inv.interviewer_evaluations) ? inv.interviewer_evaluations.slice() : [];
@@ -2503,7 +2503,7 @@ module.exports = async (req, res) => {
         inv.status = '최종 결과';
         inv.final_result = (rawFinal === '최종선정' || rawFinal === '선정') ? '선정' : (rawFinal === '보류' ? '보류' : '불합격');
         if (body.final_decision_note !== undefined) inv.final_decision_note = body.final_decision_note;
-        inv.decided_by = currentUser?.name || '조성현 상무';
+        inv.decided_by = currentUser?.name || '조성현 전무';
         inv.decided_at = new Date().toISOString().slice(0, 10);
       } else {
         inv.status = '평가 완료';
@@ -2592,7 +2592,7 @@ module.exports = async (req, res) => {
       inv.status = '최종 결과';
       inv.final_result = decision;
       inv.final_decision_note = body.final_decision_note || inv.final_decision_note || '';
-      inv.decided_by = currentUser?.name || '조성현 상무';
+      inv.decided_by = currentUser?.name || '조성현 전무';
       inv.decided_at = new Date().toISOString().slice(0, 10);
 
       const scoreVal = Number(inv.total_score || 0);
@@ -2644,7 +2644,7 @@ module.exports = async (req, res) => {
           project_name: inv.project_name || '',
           position_name: inv.position_name || '',
           interview_date: inv.interview_date,
-          interviewer_name: inv.interviewer_name || '조성현 상무',
+          interviewer_name: inv.interviewer_name || '조성현 전무',
           total_score: scoreVal,
           competency_scores: inv.competency_scores,
           status: inv.status,

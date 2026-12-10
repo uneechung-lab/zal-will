@@ -145,7 +145,7 @@ const FIXED_AVATAR_MAP = {
   // 남성 인재 6명 <-> 남성 아바타 6종 (1, 2, 3, 5, 7, 9) 1:1 매칭
   'u_master': '/profile (1).jpg?v=2',
   '조성현': '/profile (1).jpg?v=2',
-  '조성현 상무': '/profile (1).jpg?v=2',
+  '조성현 전무': '/profile (1).jpg?v=2',
 
   'p_2': '/profile (2).jpg?v=2',
   '강동원': '/profile (2).jpg?v=2',
@@ -173,7 +173,7 @@ function isFemaleProfileKey(key = '') {
     ...(state?.data?.users || [])
   ];
   const found = allProfiles.find(item => item && (item.id === clean || item.name === clean));
-  const targetName = String(found?.name || clean).replace(/\s+(상무|이사|부장|차장|과장|대리|사원|팀장|수석|선임|책임)$/, '').trim();
+  const targetName = String(found?.name || clean).replace(/\s+(전무|상무|이사|부장|차장|과장|대리|사원|팀장|수석|선임|책임)$/, '').trim();
   return /(윤희|은숙|서연|지민|지영|수진|미영|혜진|유진|지현|민지|은지|수빈|아름|나연|소연|다은|채원|하은|서윤|지우|보람|유리|미나|연희|정희|영희|숙|희|연)$/.test(targetName);
 }
 
@@ -262,6 +262,7 @@ function openModal(title, htmlContent) {
   document.getElementById('modalTitle').textContent = title;
   document.getElementById('modalBody').innerHTML = htmlContent;
   document.getElementById('modalBackdrop').classList.remove('hidden');
+  document.body.classList.add('modal-open');
 }
 
 function closeModal(forceClose = false) {
@@ -287,6 +288,7 @@ function closeModal(forceClose = false) {
   }
   if (header) header.style.display = 'flex';
   document.getElementById('modalBackdrop').classList.add('hidden');
+  document.body.classList.remove('modal-open');
 }
 
 function closeQuestionDeleteConfirmLayer() {
@@ -947,7 +949,7 @@ function renderHeaderAndPermissions() {
   const avatarEl = document.getElementById('currentUserAvatar');
   if (avatarEl) avatarEl.src = getAvatarForId(state.userId);
 
-  // Render Right Member/Role Quick Chips (Exact match to 전체 | 나 | 조상무 | 정다음 in 잘됨)
+  // Render Right Member/Role Quick Chips (Exact match to 전체 | 나 | 조전무 | 정다음 in 잘됨)
   const chipsContainer = document.getElementById('quickRoleChips');
   if (chipsContainer) {
     chipsContainer.innerHTML = [
@@ -2565,7 +2567,7 @@ function renderDashboardTab() {
 
   const totalRiskWatchCount = urgentUnfilledItems.length + starExternalTalents.length;
 
-  const greetingName = state.data?.currentUser?.name || '조성현 상무';
+  const greetingName = state.data?.currentUser?.name || '조성현 전무';
   const canCreateProject = ['MASTER', 'MANAGER'].includes(state.data?.currentUser?.role_group);
 
   el.innerHTML = `
@@ -5996,7 +5998,7 @@ const PROFILE_EVALUATIONS_MAP = {
   p_1: [
     {
       evaluatorType: '임원',
-      evaluatorName: '조성현 상무',
+      evaluatorName: '조성현 전무',
       evaluatorOrg: '사내 금융IT사업본부 (총괄임원)',
       overallScore: 5.0,
       metrics: { expertise: 5.0, satisfaction: 5.0, communication: 5.0, schedule: 5.0, proactivity: 5.0 },
@@ -6128,7 +6130,7 @@ const PROFILE_EVALUATIONS_MAP = {
     },
     {
       evaluatorType: '임원',
-      evaluatorName: '조성현 상무',
+      evaluatorName: '조성현 전무',
       evaluatorOrg: '사내 금융IT사업본부 (총괄임원)',
       overallScore: 4.9,
       metrics: { expertise: 5.0, satisfaction: 5.0, communication: 4.8, schedule: 5.0, proactivity: 4.9 },
@@ -6232,7 +6234,7 @@ const PROFILE_EVALUATIONS_MAP = {
     },
     {
       evaluatorType: '임원',
-      evaluatorName: '조성현 상무',
+      evaluatorName: '조성현 전무',
       evaluatorOrg: '사내 금융IT사업본부 (면접·기술검증)',
       overallScore: 4.6,
       metrics: { expertise: 4.9, satisfaction: 4.6, communication: 4.5, schedule: 4.7, proactivity: 4.5 },
@@ -6409,7 +6411,7 @@ function renderInterviewEvaluationSection(person, interviewOverride = null) {
           <div class="eval-client-info">
             <div class="eval-client-top">
               <span class="eval-client-tag" style="background-color:#f1f5f9; color:#334155;">인터뷰 면접관</span>
-              <strong class="eval-client-code">${inv.interviewer_name || '조성현 상무'}</strong>
+              <strong class="eval-client-code">${inv.interviewer_name || '조성현 전무'}</strong>
               <span class="eval-client-sep">|</span>
               <span class="eval-client-name">일시: ${inv.interview_date || '미지정'} (${inv.interview_method || '화상'}) · 상태: ${inv.status}</span>
             </div>
@@ -6616,7 +6618,7 @@ function printProfileTabSection(profileId, tabKey, btnEl) {
   }, 350);
 }
 
-async function downloadProfileTabFile(profileId, tabKey) {
+async function downloadProfileTabFile(profileId, tabKey, btnEl = null) {
   const { profiles = [], interviews = [] } = state.data || {};
   const p = profiles.find(x => x.id === profileId);
   if (!p) return;
@@ -6626,7 +6628,14 @@ async function downloadProfileTabFile(profileId, tabKey) {
     return;
   }
 
-  const pptx = new window.PptxGenJS();
+  const prevHtml = btnEl ? btnEl.innerHTML : null;
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.innerHTML = `${svgIcon('download', 13)} 생성 중...`;
+  }
+
+  try {
+    const pptx = new window.PptxGenJS();
   pptx.defineLayout({ name: 'A4_PORTRAIT', width: 8.27, height: 11.69 });
   pptx.layout = 'A4_PORTRAIT';
 
@@ -6803,7 +6812,7 @@ async function downloadProfileTabFile(profileId, tabKey) {
       slide.addTable([
         [
           { text: '면접관', options: { fill: headFill, bold: true, align: 'center' } },
-          { text: inv.interviewer_name || '조성현 상무', options: { align: 'center' } },
+          { text: inv.interviewer_name || '조성현 전무', options: { align: 'center' } },
           { text: '면접일시', options: { fill: headFill, bold: true, align: 'center' } },
           { text: `${inv.interview_date || '-'} (${inv.interview_method || '화상'})`, options: { align: 'center' } },
           { text: '검증점수', options: { fill: headFill, bold: true, align: 'center' } },
@@ -6865,6 +6874,12 @@ async function downloadProfileTabFile(profileId, tabKey) {
 
     await pptx.writeFile({ fileName: `다면평가리포트_${p.name}_${p.tech_grade || '프로필'}.pptx` });
     showToast('다면평가 PPT(.pptx) 파일이 다운로드되었습니다.');
+  }
+  } finally {
+    if (btnEl && prevHtml !== null) {
+      btnEl.disabled = false;
+      btnEl.innerHTML = prevHtml;
+    }
   }
 }
 
@@ -8347,7 +8362,7 @@ function openProjectPerformanceEvalModal(projectId, slotId, profileId) {
     : currentUser?.role_group === 'MANAGER'
       ? 'PM'
       : 'PL';
-  const defaultEvalName = currentUser?.name || '조성현 상무';
+  const defaultEvalName = currentUser?.name || '조성현 전무';
   const defaultEvalOrg = currentUser ? `${currentUser.department || '금융IT사업본부'} (${currentUser.title || '평가자'})` : '사내 금융IT사업본부';
 
   const metricRows = [
@@ -8438,7 +8453,7 @@ async function submitProjectPerformanceEval(e, projectId, slotId, profileId) {
   const existingList = getProfileEvaluations(prof).slice();
   const newEvalItem = {
     evaluatorType: fd.get('evaluatorType') || 'PL',
-    evaluatorName: fd.get('evaluatorName') || '조성현 상무',
+    evaluatorName: fd.get('evaluatorName') || '조성현 전무',
     evaluatorOrg: fd.get('evaluatorOrg') || '사내 금융IT사업본부',
     overallScore,
     metrics,
@@ -8598,71 +8613,184 @@ function openProposalSheetModal(projectId) {
     return { slot, prof, slotPeriod, idx: idx + 1 };
   });
 
+  const assignedProfiles = assignedRows.filter(r => r.prof);
+  const totalSlotsCount = assignedRows.length;
+  const assignedCount = assignedProfiles.length;
+  const openCount = totalSlotsCount - assignedCount;
+
+  const getGradePillClass = (grade) => {
+    if (grade === '특급') return 'proposal-grade-pill grade-special';
+    if (grade === '고급') return 'proposal-grade-pill grade-senior';
+    return 'proposal-grade-pill grade-mid';
+  };
+
   openModal(`제안서 첨부용 수행인력 총괄표 및 표준 프로필 장표 — ${prj.name}`, `
-    <div class="no-print" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px; background:#f8fafc; border:1px solid #e2e8f0; padding:12px 16px; border-radius:12px;">
-      <div>
-        <strong>원클릭 제안서 장표 자동 생성 완료 (소요 시간 3초 / 기존 수작업 2~3일 대체)</strong>
+    <div class="no-print proposal-action-bar">
+      <div class="proposal-action-bar-left">
+        <span class="proposal-live-badge"><span class="proposal-live-dot"></span>자동 생성 완료</span>
+        <div class="proposal-action-bar-text">
+          <strong>원클릭 제안서 장표</strong>
+          <span>소요 시간 3초 · 기존 수작업 2~3일 대체</span>
+        </div>
       </div>
-      <div style="display:flex; gap:8px;">
+      <div class="proposal-action-bar-btns">
         <button class="btn btn-outline btn-sm" style="display:inline-flex; align-items:center; gap:5px;" onclick="downloadProposalCsv('${prj.id}')">${svgIcon('download', 14)} 엑셀(CSV) 다운로드</button>
         <button class="btn btn-primary btn-sm" style="display:inline-flex; align-items:center; gap:5px;" onclick="window.print()">${svgIcon('printer', 14)} 인쇄 / PDF 저장</button>
       </div>
     </div>
 
     <div class="proposal-doc">
-      <h2>[별첨 1] 수행인력 총괄표 (${prj.name})</h2>
-      <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:8px;">
-        <span><strong>발주기관:</strong> ${prj.client}</span>
-        <span><strong>전체 수행기간:</strong> ${prj.start_date} ~ ${prj.end_date} (${prj.location})</span>
-        <span><strong>제안사:</strong> (주)잘될금융아이티</span>
+      <!-- [별첨 1] 헤더 -->
+      <div class="proposal-section-head">
+        <div class="proposal-section-head-left">
+          <div class="proposal-eyebrow-row">
+            <span class="proposal-appendix-badge">별첨 1</span>
+            <span class="proposal-eyebrow-en">STAFFING SUMMARY</span>
+          </div>
+          <h2 class="proposal-section-title">수행인력 총괄표</h2>
+          <p class="proposal-section-sub">${prj.name}</p>
+        </div>
+        <div class="proposal-kpi-pills">
+          <span class="proposal-kpi-pill neutral">전체 TO <strong>${totalSlotsCount}명</strong></span>
+          <span class="proposal-kpi-pill success">배정 완료 <strong>${assignedCount}명</strong></span>
+          ${openCount > 0 ? `<span class="proposal-kpi-pill pending">충원중 <strong>${openCount}명</strong></span>` : ''}
+        </div>
       </div>
 
-      <table class="proposal-table">
-        <thead>
-          <tr>
-            <th>순번</th>
-            <th>담당 부문 (역할)</th>
-            <th>투입 기간 (공수)</th>
-            <th>성명</th>
-            <th>소속 구분</th>
-            <th>SW기술등급</th>
-            <th>해당분야 경력</th>
-            <th>보유 자격증</th>
-            <th>핵심 기술스택</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${assignedRows.map(({ slot, prof, slotPeriod, idx }) => `
-            <tr>
-              <td style="text-align:center;">${idx}</td>
-              <td><strong>${slot.role_name}</strong></td>
-              <td style="text-align:center; white-space:nowrap;">${slotPeriod.periodText}<br/><span style="font-size:11px; color:#64748b;">(${slotPeriod.mmText})</span></td>
-              <td style="text-align:center; font-weight:700;">${prof ? prof.name : '충원중'}</td>
-              <td style="text-align:center;">${prof ? prof.employment_type : '전문인력'}</td>
-              <td style="text-align:center;">${prof ? prof.tech_grade : slot.required_grade}</td>
-              <td style="text-align:center;">${prof ? `${prof.experience_years}년` : '-'}</td>
-              <td>${prof ? prof.certifications.join(', ') : '정보처리기사'}</td>
-              <td>${prof ? prof.skills.slice(0, 4).join(', ') : slot.required_skills.join(', ')}</td>
-            </tr>
-          `).join('')}
-        </tbody>
-      </table>
+      <!-- 프로젝트 메타 카드 -->
+      <div class="proposal-meta-grid">
+        <div class="proposal-meta-item">
+          <span class="proposal-meta-label">발주기관</span>
+          <strong class="proposal-meta-value">${prj.client}</strong>
+        </div>
+        <div class="proposal-meta-item">
+          <span class="proposal-meta-label">전체 수행기간 및 장소</span>
+          <strong class="proposal-meta-value">${prj.start_date} ~ ${prj.end_date} <span class="proposal-meta-muted">· ${prj.location}</span></strong>
+        </div>
+        <div class="proposal-meta-item">
+          <span class="proposal-meta-label">제안사</span>
+          <strong class="proposal-meta-value">(주)다음정보시스템즈</strong>
+        </div>
+      </div>
 
-      <h2 style="margin-top:24px;">[별첨 2] 투입인력 개인별 표준 프로필 장표</h2>
-      <div style="display:flex; flex-direction:column; gap:16px; margin-top:12px;">
-        ${assignedRows.filter(r => r.prof).map(({ slot, prof, slotPeriod }) => `
-          <div style="border:1.5px solid #0f172a; padding:14px; border-radius:8px;">
-            <div style="font-weight:600; margin-bottom:8px;">
-              ■ ${slot.role_name} [${slotPeriod.fullLabel}] — ${prof.name} (${prof.tech_grade} / 경력 ${prof.experience_years}년 / ${prof.employment_type})
-            </div>
-            <div style="font-size:12px; color:#334155;">
-              • 학력: ${prof.education} | 자격증: ${prof.certifications.join(', ')} | 전문 도메인: ${prof.domains.join(', ')}
+      <!-- 총괄표 테이블 -->
+      <div class="proposal-table-wrap">
+        <table class="proposal-table">
+          <thead>
+            <tr>
+              <th style="width:46px;">순번</th>
+              <th>담당 부문 (역할)</th>
+              <th>투입 기간 (공수)</th>
+              <th>성명</th>
+              <th class="no-print">소속 구분</th>
+              <th>SW기술등급</th>
+              <th>해당분야 경력</th>
+              <th>보유 자격증</th>
+              <th>핵심 기술스택</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${assignedRows.map(({ slot, prof, slotPeriod, idx }) => {
+              const gradeText = prof ? prof.tech_grade : slot.required_grade;
+              const skillsArr = prof ? (prof.skills || []).slice(0, 4) : (slot.required_skills || []);
+              return `
+                <tr class="${prof ? '' : 'is-open-row'}">
+                  <td style="text-align:center; white-space:nowrap;"><span class="proposal-row-num">${String(idx).padStart(2, '0')}</span></td>
+                  <td><strong class="proposal-role-cell">${slot.role_name}</strong></td>
+                  <td style="text-align:center; white-space:nowrap;">
+                    <div class="proposal-period-main">${slotPeriod.periodText}</div>
+                    <div class="proposal-period-sub">${slotPeriod.mmText}</div>
+                  </td>
+                  <td style="text-align:center; white-space:nowrap;">
+                    ${prof
+                      ? `<span class="proposal-person-name">${prof.name}</span>`
+                      : `<span class="proposal-status-pill open">충원중</span>`}
+                  </td>
+                  <td class="no-print" style="text-align:center; white-space:nowrap;"><span class="proposal-emp-text">${prof ? prof.employment_type : '전문인력'}</span></td>
+                  <td style="text-align:center; white-space:nowrap;"><span class="${getGradePillClass(gradeText)}">${gradeText}</span></td>
+                  <td style="text-align:center; white-space:nowrap;"><span class="proposal-career-text">${prof ? `${prof.experience_years}년` : '—'}</span></td>
+                  <td><span class="proposal-cert-text">${prof ? (prof.certifications?.length ? prof.certifications.join(', ') : '—') : '정보처리기사'}</span></td>
+                  <td>
+                    <div class="proposal-skill-tags">
+                      ${skillsArr.map(sk => `<span class="proposal-skill-chip">${sk}</span>`).join('')}
+                    </div>
+                  </td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+
+      <!-- [별첨 2] 투입인력 개인별 표준 프로필 장표 -->
+      <div class="proposal-section-divider"></div>
+      <div class="proposal-section-head compact">
+        <div class="proposal-section-head-left">
+          <div class="proposal-eyebrow-row">
+            <span class="proposal-appendix-badge">별첨 2</span>
+            <span class="proposal-eyebrow-en">INDIVIDUAL PROFILES</span>
+          </div>
+          <h2 class="proposal-section-title">투입인력 개인별 표준 프로필 장표</h2>
+        </div>
+        <div class="proposal-kpi-pills">
+          <span class="proposal-kpi-pill neutral">배정 인력 <strong>${assignedCount}명</strong></span>
+        </div>
+      </div>
+
+      <div class="proposal-profile-list">
+        ${assignedProfiles.length ? assignedProfiles.map(({ slot, prof, slotPeriod }) => `
+          <div class="proposal-profile-card">
+            <div class="proposal-profile-card-main">
+              <div class="proposal-profile-top">
+                <img src="${getAvatarForId(prof.id)}" alt="${prof.name}" class="proposal-profile-avatar" />
+                <div class="proposal-profile-identity">
+                  <div class="proposal-profile-name-row">
+                    <strong class="proposal-profile-name">${prof.name}</strong>
+                    <span class="${getGradePillClass(prof.tech_grade)}">${prof.tech_grade}</span>
+                    <span class="proposal-meta-pill">경력 ${prof.experience_years}년</span>
+                    <span class="proposal-meta-pill no-print">${prof.employment_type}</span>
+                  </div>
+                  <div class="proposal-profile-role-row">
+                    <span class="proposal-profile-role-badge">${slot.role_name}</span>
+                    <span class="proposal-profile-period-text">${slotPeriod.fullLabel}</span>
+                  </div>
+                </div>
+                <div class="no-print proposal-profile-card-actions">
+                  <button type="button" class="btn btn-outline btn-sm proposal-download-btn" onclick="downloadProfileTabFile('${prof.id}', 'profile', this)">
+                    ${svgIcon('download', 13)} 프로필 상세 다운로드
+                  </button>
+                </div>
+              </div>
+
+              <div class="proposal-profile-details-grid">
+                <div class="proposal-detail-cell">
+                  <span class="proposal-detail-label">학력</span>
+                  <span class="proposal-detail-value">${prof.education || '—'}</span>
+                </div>
+                <div class="proposal-detail-cell">
+                  <span class="proposal-detail-label">보유 자격증</span>
+                  <span class="proposal-detail-value">${prof.certifications?.length ? prof.certifications.join(', ') : '—'}</span>
+                </div>
+                <div class="proposal-detail-cell">
+                  <span class="proposal-detail-label">전문 도메인</span>
+                  <div class="proposal-domain-tags">
+                    ${prof.domains?.length
+                      ? prof.domains.map(d => `<span class="proposal-domain-chip">${d}</span>`).join('')
+                      : '<span class="proposal-detail-value">—</span>'}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
-        `).join('')}
+        `).join('') : `
+          <div class="proposal-empty-box">
+            아직 배정된 투입인력이 없습니다.
+          </div>
+        `}
       </div>
     </div>
   `);
+  document.getElementById('modalDialog')?.classList.add('wide-compare-modal-dialog');
 }
 
 function downloadProposalCsv(projectId) {
@@ -11917,7 +12045,7 @@ function openInterviewResultViewModal(interviewId) {
     ? inv.interviewer_evaluations
     : [
         {
-          interviewer_name: inv.interviewer_name || '조성현 상무',
+          interviewer_name: inv.interviewer_name || '조성현 전무',
           role: '담당 면접관',
           score: scoreVal > 0 ? scoreVal : 4.5,
           comment: inv.interviewer_opinion || '필수 질문 기반 기술 및 수행 역량 검증 완료.',
@@ -11949,7 +12077,7 @@ function openInterviewResultViewModal(interviewId) {
             · 지원 포지션: <strong style="color:#334155;">${inv.position_name || post?.role_name || '선임개발'}</strong>
           </div>
           <div style="font-size:13px; color:#64748b;">
-            면접 일시: <strong style="color:#334155;">${inv.interview_date || '2026-11-13'}</strong> (${inv.interview_method || '화상'}) · 담당 면접관: <strong style="color:#334155;">${inv.interviewer_name || '조성현 상무'}</strong>
+            면접 일시: <strong style="color:#334155;">${inv.interview_date || '2026-11-13'}</strong> (${inv.interview_method || '화상'}) · 담당 면접관: <strong style="color:#334155;">${inv.interviewer_name || '조성현 전무'}</strong>
           </div>
         </div>
 
@@ -12365,7 +12493,7 @@ function openFinalDecisionModal(interviewId, fromViewModal = false) {
             <span style="color:#cbd5e1;">|</span>
             <span>커뮤니케이션: <strong>★ ${Number(comp.communication || scoreVal).toFixed(1)}</strong></span>
             <span style="color:#cbd5e1;">|</span>
-            <span>담당 면접관: <strong>${inv.interviewer_name || '조성현 상무'}</strong></span>
+            <span>담당 면접관: <strong>${inv.interviewer_name || '조성현 전무'}</strong></span>
           </div>
           <div style="font-size:13px; color:#334155; line-height:1.5;">
             <strong>[면접관 평가 의견]</strong> ${inv.interviewer_opinion || '필수 질문 및 실무 역량 검증 완료.'}
