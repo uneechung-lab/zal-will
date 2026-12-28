@@ -63,6 +63,17 @@ const state = {
     onlyAssignedToMe: false,
     detailPopoverOpen: false,
     compareIds: []
+  },
+  masterInterviewFilter: '평가·컨펌 대기',
+  managerDashboard: {
+    pipelineFilter: 'ALL',
+    externalAlertTab: 'ROLLOFF',
+    interviewFilter: '인터뷰 예정',
+    proposedInternalIds: {},
+    proposedExternalIds: {},
+    proposedDiscoveredKeys: {},
+    nudgedInterviewIds: {},
+    confirmedInterviewIds: {}
   }
 };
 
@@ -2441,7 +2452,958 @@ function openQuickAssignForProfile(profileId) {
   openProfileDetailModal(profileId);
 }
 
+function setMgrPipelineFilter(filterKey) {
+  state.managerDashboard.pipelineFilter = filterKey;
+  renderDashboardTab();
+}
+
+function setMgrExternalAlertTab(tabKey) {
+  state.managerDashboard.externalAlertTab = tabKey;
+  renderDashboardTab();
+}
+
+function setMgrInterviewFilter(filterKey) {
+  state.managerDashboard.interviewFilter = filterKey;
+  renderDashboardTab();
+}
+
+function setMasterInterviewFilter(filterKey) {
+  state.masterInterviewFilter = filterKey;
+  renderDashboardTab();
+}
+
+function jumpToInterviewsTabFromMaster() {
+  const activeStage = state.masterInterviewFilter || 'ALL';
+  jumpToInterviewsTabWithStage(activeStage);
+}
+
+function sortDashboardInterviews(list = []) {
+  const confirmReqMap = state.managerDashboard?.confirmedInterviewIds || {};
+  const order = { '평가 완료': 1, '평가 대기': 2, '인터뷰 예정': 3, '최종 결과': 4 };
+  return (list || []).slice().sort((a, b) => {
+    const stageA = typeof normalizeInterviewStage === 'function' ? normalizeInterviewStage(a) : a.status;
+    const stageB = typeof normalizeInterviewStage === 'function' ? normalizeInterviewStage(b) : b.status;
+    const aReq = stageA === '평가 완료' && Boolean(confirmReqMap[a.id]) ? 0 : 1;
+    const bReq = stageB === '평가 완료' && Boolean(confirmReqMap[b.id]) ? 0 : 1;
+    if (aReq !== bReq) return aReq - bReq;
+    const diff = (order[stageA] || 9) - (order[stageB] || 9);
+    if (diff !== 0) return diff;
+    return String(a.interview_date || '9999').localeCompare(String(b.interview_date || '9999'));
+  });
+}
+
+function jumpToSourcingTabFromMgr(kpiFilter = 'ALL', statusFilter = 'OPEN') {
+  if (state.sourcingFilters) {
+    state.sourcingFilters.status = statusFilter;
+    state.sourcingFilters.kpiFilter = kpiFilter;
+    state.sourcingFilters.sortBy = 'URGENT';
+    state.sourcingFilters.grade = 'ALL';
+    state.sourcingFilters.domain = 'ALL';
+    state.sourcingFilters.keyword = '';
+  }
+  state.selectedPostingId = null;
+  switchTab('sourcing');
+}
+
+function jumpToInterviewsTabWithStage(stageKey = 'ALL') {
+  if (state.interviewFilters) {
+    state.interviewFilters.status = stageKey;
+  }
+  switchTab('interviews');
+}
+
+function jumpToInterviewsTabFromMgr() {
+  const activeStage = state.managerDashboard?.interviewFilter || 'ALL';
+  jumpToInterviewsTabWithStage(activeStage);
+}
+
+function handleMgrProposeInternal(profileId, name) {
+  state.managerDashboard.proposedInternalIds[profileId] = true;
+  renderDashboardTab();
+  showToast(`✅ ${name}님께 내부 프로젝트 배정 제안을 발송했습니다.`);
+}
+
+function handleMgrProposeExternal(profileId, name) {
+  state.managerDashboard.proposedExternalIds[profileId] = true;
+  renderDashboardTab();
+  showToast(`📩 ${name}님께 프로젝트 매칭 제안을 발송했습니다.`);
+}
+
+function handleMgrNudgeEvaluation(interviewId) {
+  state.managerDashboard.nudgedInterviewIds[interviewId] = true;
+  renderActiveTab();
+  showToast('면접관에게 평가 독촉 알림을 발송했습니다.');
+}
+
+function handleMgrRequestExecConfirm(interviewId, candidateName) {
+  state.managerDashboard.confirmedInterviewIds[interviewId] = true;
+  renderActiveTab();
+  showToast(`✅ 임원(조성현 전무)에게 ${candidateName} 후보자 최종 컨펌을 요청했습니다.`);
+}
+
+function getDiscoveredCandidatesForProject(prj) {
+  if (!prj) return [];
+  const allProfiles = state.data?.dashboardProfiles || state.data?.profiles || [];
+  const postings = state.data?.postings || [];
+  const allSlots = prj.to_slots || [];
+  const openSlots = allSlots.filter(s => !s.assigned_profile_id);
+  if (openSlots.length === 0) return [];
+
+  const assignedProfileIds = new Set(allSlots.map(s => s.assigned_profile_id).filter(Boolean));
+  const openSlotIds = new Set(openSlots.map(s => s.slot_id));
+  const openDomains = new Set(openSlots.map(s => s.required_domain).filter(Boolean));
+  const openSkills = new Set(openSlots.flatMap(s => s.required_skills || []));
+
+  const results = [];
+  const seenNames = new Set();
+
+  // 1. 통합 인재 DB 매칭 후보 (해당 프로젝트 미배정 인력 중 도메인·스킬 매칭)
+  allProfiles.forEach(p => {
+    if (assignedProfileIds.has(p.id)) return;
+    const domainMatch = (p.domains || []).some(d => openDomains.has(d));
+    const skillMatch = (p.skills || []).some(sk => openSkills.has(sk));
+    if (!domainMatch && !skillMatch) return;
+
+    let bestSlot = openSlots[0];
+    let bestScore = -1;
+    let bestReasons = [];
+    openSlots.forEach(slot => {
+      const slotIdx = allSlots.findIndex(s => s.slot_id === slot.slot_id);
+      const slotPeriod = typeof getSlotPeriodMeta === 'function' ? getSlotPeriodMeta(prj, slot, slotIdx) : { startDate: slot.start_date };
+      const { score, reasons } = computeMatchScore(p, slot, slotPeriod.startDate);
+      if (score > bestScore) {
+        bestScore = score;
+        bestSlot = slot;
+        bestReasons = reasons;
+      }
+    });
+
+    seenNames.add(p.name);
+    results.push({
+      source: 'DB',
+      sourceLabel: p.is_internal ? '사내 DB 매칭' : '외부 DB 매칭',
+      profileId: p.id,
+      interviewId: null,
+      postingId: null,
+      name: p.name,
+      empType: p.employment_type || (p.is_internal ? '정규직' : '프리랜서'),
+      techGrade: p.tech_grade || '고급',
+      experienceYears: p.experience_years || 9,
+      domains: p.domains || [],
+      skills: p.skills || [],
+      availableDate: p.available_date || '즉시 가능',
+      slotId: bestSlot.slot_id,
+      slotRole: bestSlot.role_name,
+      score: Math.max(60, bestScore),
+      reasons: bestReasons.length > 0 ? bestReasons : ['도메인·스킬 일치']
+    });
+  });
+
+  // 2. 해당 프로젝트 미충원 슬롯 공고의 신규 외부 지원자 (DB 중복 제외)
+  const prjOpenPostings = postings.filter(p => p.project_id === prj.id && p.status === 'OPEN');
+  const slotPostings = prjOpenPostings.filter(p => openSlotIds.has(p.slot_id));
+  const targetPostings = slotPostings.length > 0 ? slotPostings : prjOpenPostings;
+
+  targetPostings.forEach(post => {
+    const matchedSlot = openSlots.find(s => s.slot_id === post.slot_id) || openSlots[0];
+    const apps = typeof resolvePostingApplicants === 'function' ? resolvePostingApplicants(post) : [];
+    apps.forEach(app => {
+      const rawName = app.rawName || app.displayName || '';
+      if (!rawName || seenNames.has(rawName)) return;
+      seenNames.add(rawName);
+      results.push({
+        source: 'APPLICANT',
+        sourceLabel: '공고 지원',
+        profileId: app.profileId || null,
+        interviewId: app.interviewId || null,
+        postingId: post.id,
+        name: rawName,
+        empType: app.employmentType || '프리랜서',
+        techGrade: app.techGrade || matchedSlot.required_grade || '고급',
+        experienceYears: app.experienceYears || 9,
+        domains: app.domains || [post.required_domain].filter(Boolean),
+        skills: app.skills || (post.required_skills || []).slice(0, 3),
+        availableDate: app.availableDate || '협의 가능',
+        slotId: matchedSlot.slot_id,
+        slotRole: matchedSlot.role_name,
+        score: Number(app.matchScore || 86),
+        reasons: ['오픈 공고 지원', app.pipeline?.label || '서류 접수']
+      });
+    });
+  });
+
+  return results.sort((a, b) => b.score - a.score);
+}
+
+function handleMgrProposeDiscovered(projectId, profileId, candidateName, slotRole) {
+  const key = `${projectId}_${profileId || candidateName}`;
+  if (!state.managerDashboard.proposedDiscoveredKeys) {
+    state.managerDashboard.proposedDiscoveredKeys = {};
+  }
+  state.managerDashboard.proposedDiscoveredKeys[key] = true;
+  if (profileId) {
+    const prof = (state.data?.dashboardProfiles || state.data?.profiles || []).find(p => p.id === profileId);
+    if (prof?.is_internal) {
+      state.managerDashboard.proposedInternalIds[profileId] = true;
+    } else {
+      state.managerDashboard.proposedExternalIds[profileId] = true;
+    }
+  }
+  renderActiveTab();
+  openProjectDiscoveredCandidatesModal(projectId);
+  showToast(`📩 ${candidateName}님께 '${slotRole}' 포지션 매칭 제안을 발송했습니다.`);
+}
+
+function openProjectDiscoveredCandidatesModal(projectId) {
+  const prj = (state.data?.projects || []).find(p => p.id === projectId);
+  if (!prj) return;
+  const openSlots = (prj.to_slots || []).filter(s => !s.assigned_profile_id);
+  const candidates = getDiscoveredCandidatesForProject(prj);
+  const mgr = state.managerDashboard || {};
+
+  openModal(`AI 발굴 후보자 (${candidates.length}명) — ${prj.client || prj.name}`, `
+    <div style="background:#f8fafc; border:1px solid #e2e8f0; padding:12px 16px; border-radius:12px; margin-bottom:16px; display:flex; flex-direction:column; gap:6px;">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+        <strong style="font-size:14px; color:#0f172a;">${prj.name}</strong>
+        <span class="zal-status-pill blue">총 발굴 ${candidates.length}명 (DB 매칭 ${candidates.filter(c => c.source === 'DB').length} · 공고 지원 ${candidates.filter(c => c.source === 'APPLICANT').length})</span>
+      </div>
+      <div style="font-size:12.5px; color:#64748b;">
+        미충원 TO (${openSlots.length}석): ${openSlots.map(s => `${s.role_name}(${s.required_grade})`).join(', ')}
+      </div>
+    </div>
+
+    ${candidates.length > 0 ? `
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>매칭도 · 출처</th>
+            <th>성명 (소속/등급)</th>
+            <th>매칭 포지션 · 도메인</th>
+            <th>가용 시기</th>
+            <th style="text-align:right;">액션</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${candidates.map(c => {
+            const propKey = `${prj.id}_${c.profileId || c.name}`;
+            const isProposed = Boolean(
+              mgr.proposedDiscoveredKeys?.[propKey] ||
+              (c.profileId && (mgr.proposedInternalIds?.[c.profileId] || mgr.proposedExternalIds?.[c.profileId]))
+            );
+            return `
+            <tr>
+              <td>
+                <span class="zal-status-pill ${c.score >= 85 ? 'green' : 'blue'}">${c.score}% 매칭</span>
+                <div style="font-size:11px; color:#64748b; margin-top:3px;">${c.sourceLabel} · ${c.reasons.slice(0, 2).join(' · ')}</div>
+              </td>
+              <td>
+                ${c.profileId ? `
+                  <strong style="color:#2563eb; cursor:pointer;" onclick="openProfileDetailModal('${c.profileId}')">${c.name}</strong>
+                ` : c.interviewId ? `
+                  <strong style="color:#2563eb; cursor:pointer;" onclick="openCandidateResumeModal('${c.interviewId}')">${c.name}</strong>
+                ` : `
+                  <strong style="color:#0f172a;">${c.name}</strong>
+                `}
+                <div style="font-size:11.5px; color:#64748b;">${c.empType} · ${c.techGrade} (${c.experienceYears}년)</div>
+              </td>
+              <td>
+                <div style="font-size:12px; font-weight:600; color:#334155; margin-bottom:4px;">${c.slotRole}</div>
+                <div class="tag-row">${(c.domains || []).slice(0, 3).map(d => `<span class="badge badge-domain">${d}</span>`).join('')}</div>
+              </td>
+              <td style="font-size:12.5px; color:#334155; white-space:nowrap;">${c.availableDate}</td>
+              <td style="text-align:right; white-space:nowrap;">
+                ${c.profileId ? `
+                  <button type="button" class="exec-action-btn ${isProposed ? 'green' : 'yellow'}" onclick="handleMgrProposeDiscovered('${prj.id}', '${c.profileId}', '${escAttr(c.name)}', '${escAttr(c.slotRole)}')">
+                    ${isProposed ? '제안 완료 ✓' : '매칭 제안'}
+                  </button>
+                ` : c.interviewId ? `
+                  <button type="button" class="btn btn-outline btn-sm" onclick="openCandidateResumeModal('${c.interviewId}')">
+                    후보자 상세
+                  </button>
+                ` : `
+                  <button type="button" class="btn btn-outline btn-sm" onclick="closeModal(); state.selectedPostingId='${c.postingId || ''}'; switchTab('sourcing');">
+                    공고 확인
+                  </button>
+                `}
+              </td>
+            </tr>
+          `;
+          }).join('')}
+        </tbody>
+      </table>
+    ` : `
+      <div class="mgr-empty-state">조건에 일치하는 발굴 후보자가 없습니다.</div>
+    `}
+  `);
+}
+
+function handleMgrPipelineStepClick(stepType, projectId, projectName, clientName = '', firstSlotId = '', hasPostings = true, event = null) {
+  if (event) event.stopPropagation();
+
+  if (stepType === 'discovered') {
+    openProjectDiscoveredCandidatesModal(projectId);
+    return;
+  }
+
+  if (stepType === 'proposed') {
+    if (hasPostings && clientName) {
+      if (state.sourcingFilters) {
+        state.sourcingFilters.status = 'OPEN';
+        state.sourcingFilters.kpiFilter = 'ALL';
+        state.sourcingFilters.sortBy = 'URGENT';
+        state.sourcingFilters.grade = 'ALL';
+        state.sourcingFilters.domain = 'ALL';
+        state.sourcingFilters.keyword = clientName;
+      }
+      state.selectedPostingId = null;
+      switchTab('sourcing');
+      showToast(`📩 '${clientName}' 타겟 소싱 제안 공고 목록으로 이동했습니다.`);
+      return;
+    }
+    if (firstSlotId && typeof openRfpMatchModal === 'function') {
+      openRfpMatchModal(projectId, firstSlotId);
+      showToast(`💡 '${clientName || projectName}'의 오픈 공고가 없어 즉시 제안 가능한 AI 매칭 화면을 열었습니다.`);
+      return;
+    }
+    switchTab('sourcing');
+    return;
+  }
+
+  if (stepType === 'interviewed') {
+    if (state.interviewFilters) {
+      state.interviewFilters.status = 'ALL';
+      state.interviewFilters.keyword = clientName || '';
+    }
+    switchTab('interviews');
+    showToast(`📋 '${clientName || projectName}' 면접·검증 현황으로 이동했습니다.`);
+    return;
+  }
+
+  // confirmed: 프로젝트 TO 슬롯 배정 상세 화면으로 이동
+  selectProjectDetail(projectId);
+  showToast(`📌 '${projectName}' TO 배정 현황 상세로 이동했습니다.`);
+}
+
+function renderManagerDashboardTab() {
+  const { projects, interviews, permissions } = state.data;
+  const allProfiles = state.data.dashboardProfiles || state.data.profiles || [];
+  const postings = state.data.postings || [];
+  const el = document.getElementById('tab-dashboard');
+  const canViewSensitive = Boolean(permissions?.can_view_sensitive_info);
+  const mgr = state.managerDashboard;
+  const greetingName = state.data?.currentUser?.name || '김지영 이사';
+  const baseDate = new Date('2026-11-16T00:00:00');
+
+  // 1. 미충원 TO별 매칭 파이프라인 — 실제 projects + postings + interviews + profiles 실시간 집계
+  const pipelineItems = (projects || [])
+    .filter(p => ['PLANNED', 'ONGOING'].includes(p.project_group || 'PLANNED'))
+    .map(prj => {
+      const allSlots = prj.to_slots || [];
+      const openSlots = allSlots.filter(s => !s.assigned_profile_id);
+      if (openSlots.length === 0) return null;
+
+      const filledSlots = allSlots.length - openSlots.length;
+      const deadline = prj.staffing_deadline || '2026-11-30';
+      const targetDate = new Date(`${deadline}T00:00:00`);
+      const dday = Math.max(1, Math.round((targetDate - baseDate) / (1000 * 60 * 60 * 24)));
+
+      const openSlotIds = new Set(openSlots.map(s => s.slot_id));
+      const prjOpenPostings = postings.filter(p => p.project_id === prj.id && p.status === 'OPEN');
+      const slotPostings = prjOpenPostings.filter(p => openSlotIds.has(p.slot_id));
+      const targetPostings = slotPostings.length > 0 ? slotPostings : prjOpenPostings;
+
+      const proposedCount = targetPostings.reduce((acc, p) => acc + Number(p.sourcing_sent_count || 0), 0);
+      const discoveredCount = getDiscoveredCandidatesForProject(prj).length;
+
+      const prjActiveInterviews = (interviews || []).filter(
+        i => i.project_id === prj.id && normalizeInterviewStage(i) !== '최종 결과'
+      );
+
+      return {
+        id: `pipe_${prj.id}`,
+        projectId: prj.id,
+        clientName: prj.client || '',
+        firstOpenSlotId: openSlots[0]?.slot_id || '',
+        hasPostings: prjOpenPostings.length > 0,
+        dday,
+        ddayLabel: `D-${dday}`,
+        group: prj.project_group || 'PLANNED',
+        projectName: prj.name,
+        positionsSummary: openSlots.map(s => `${s.role_name}(${s.required_grade})`).join(', '),
+        steps: {
+          discovered: discoveredCount,
+          proposed: proposedCount,
+          interviewed: prjActiveInterviews.length,
+          confirmed: filledSlots,
+          target: allSlots.length
+        }
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.dday - b.dday);
+
+  const filteredPipelineItems = pipelineItems.filter(item => {
+    if (mgr.pipelineFilter === 'PLANNED') return item.group === 'PLANNED';
+    if (mgr.pipelineFilter === 'ONGOING') return item.group === 'ONGOING';
+    if (mgr.pipelineFilter === 'URGENT_14') return item.dday <= 14;
+    return true;
+  });
+
+  // 2. 우측 상단: 내부 가용 인력 — 실제 projects 차기 배정 상태(nextAssignmentMap) 실시간 연동
+  const plannedProjectsForMap = (projects || []).filter(p => (p.project_group || 'PLANNED') === 'PLANNED');
+  const nextAssignmentMap = {};
+  plannedProjectsForMap.forEach(prj => {
+    (prj.to_slots || []).forEach(slot => {
+      if (slot.assigned_profile_id && !nextAssignmentMap[slot.assigned_profile_id]) {
+        nextAssignmentMap[slot.assigned_profile_id] = {
+          projectId: prj.id,
+          projectName: prj.name,
+          client: prj.client,
+          roleName: slot.role_name
+        };
+      }
+    });
+  });
+
+  const internalPool = allProfiles
+    .filter(p => p.is_internal)
+    .map(p => {
+      const nextAssign = nextAssignmentMap[p.id] || null;
+      const endDateStr = p.current_end_date || p.available_date || '2026-11-16';
+      const endD = new Date(`${endDateStr}T00:00:00`);
+      const diffDays = Math.round((endD - baseDate) / (1000 * 60 * 60 * 24));
+      const rollOffLabel = diffDays <= 0 ? '대기중' : `철수 D-${diffDays}`;
+      const rollOffTone = diffDays <= 0 ? 'green' : diffDays <= 5 ? 'red' : 'amber';
+      const primaryRole = p.main_skill || (p.career_history && p.career_history[0]?.role) || (p.domains && p.domains[0]) || '금융 IT';
+      const jobTitleStr = p.job_title ? `${p.job_title} · ` : '';
+      return {
+        id: p.id,
+        name: p.name,
+        rankRole: `${jobTitleStr}${primaryRole} (${p.tech_grade})`,
+        rollOffLabel,
+        rollOffTone,
+        diffDays,
+        nextAssign
+      };
+    })
+    .sort((a, b) => {
+      // 미배정(차기 미확정) 인력을 최상단에 우선 노출
+      const aUnassigned = a.nextAssign ? 1 : 0;
+      const bUnassigned = b.nextAssign ? 1 : 0;
+      if (aUnassigned !== bUnassigned) return aUnassigned - bUnassigned;
+      return a.diffDays - b.diffDays;
+    });
+
+  const unassignedInternalCount = internalPool.filter(p => !p.nextAssign).length;
+  const confirmedInternalCount = internalPool.filter(p => Boolean(p.nextAssign)).length;
+
+  // 3. 우측 하단: 외부 소싱 알림 (철수 예정 — Master 우수 인력 철수 알림과 필터·정렬 100% 동기화 / 신규 지원자)
+  const externalList = allProfiles.filter(p => !p.is_internal);
+  const rollOffExternals = externalList
+    .filter(p => p.verified && Number(p.rating || 0) >= 4.5 && !nextAssignmentMap[p.id])
+    .slice()
+    .sort((a, b) => String(a.current_end_date || '').localeCompare(String(b.current_end_date || '')))
+    .map((p, idx) => {
+      const endD = new Date(`${p.current_end_date || '2026-11-20'}T00:00:00`);
+      const diffDays = Math.max(1, Math.round((endD - baseDate) / (1000 * 60 * 60 * 24)));
+      return {
+        id: p.id,
+        name: p.name,
+        meta: `${p.employment_type} · ${p.tech_grade}${canViewSensitive && p.desired_rate ? ` (희망 ${p.desired_rate}만)` : ''}`,
+        badgeText: `D-${diffDays || [2, 4, 14][idx]}`,
+        badgeCls: 'amber',
+        tags: [...(p.domains || []), ...(p.skills || [])].slice(0, 3)
+      };
+    });
+
+  const newApplicantExternals = externalList
+    .filter(p => !p.verified)
+    .slice(0, 2)
+    .map(p => ({
+      id: p.id,
+      name: p.name,
+      meta: `${p.employment_type} · ${p.tech_grade}${canViewSensitive && p.desired_rate ? ` (희망 ${p.desired_rate}만)` : ''}`,
+      badgeText: '신규 지원',
+      badgeCls: 'blue',
+      tags: [...(p.domains || []), ...(p.skills || [])].slice(0, 3)
+    }));
+
+  const activeExternalItems = mgr.externalAlertTab === 'NEW_APPLICANTS' ? newApplicantExternals : rollOffExternals;
+
+  // 4. 하단 영역: 인터뷰 운영 현황 — 실제 state.data.interviews (면접·검증 탭과 100% 실시간 동기화)
+  const scopedInterviews = typeof getRoleScopedInterviews === 'function'
+    ? getRoleScopedInterviews()
+    : (interviews || []);
+
+  const countStage = (targetStage) => scopedInterviews.filter(i => normalizeInterviewStage(i) === targetStage).length;
+  const scheduledInterviews = scopedInterviews.filter(i => normalizeInterviewStage(i) === '인터뷰 예정');
+  const scheduledCount = scheduledInterviews.length;
+  const evalPendingCount = countStage('평가 대기');
+  const evalDoneCount = countStage('평가 완료');
+  const finalResultCount = countStage('최종 결과');
+  const confirmRequestedCount = scopedInterviews.filter(
+    i => normalizeInterviewStage(i) === '평가 완료' && Boolean(mgr.confirmedInterviewIds[i.id])
+  ).length;
+
+  // 기준일(2026-11-16) 대비 오늘 / 금주 예정 / 일정 조율중 건수 실시간 산출
+  const todayStr = '2026-11-16';
+  const todayScheduledCount = scheduledInterviews.filter(i => String(i.interview_date || '').startsWith(todayStr)).length;
+  const unscheduledCount = scheduledInterviews.filter(i => !String(i.interview_date || '').trim()).length;
+  const laterScheduledCount = Math.max(0, scheduledCount - todayScheduledCount - unscheduledCount);
+
+  const scheduledFootParts = [];
+  if (todayScheduledCount > 0) scheduledFootParts.push(`오늘 ${todayScheduledCount}건`);
+  if (laterScheduledCount > 0) scheduledFootParts.push(`금주 예정 ${laterScheduledCount}건`);
+  if (unscheduledCount > 0) scheduledFootParts.push(`일정 조율 ${unscheduledCount}건`);
+  const scheduledFootText = scheduledFootParts.length > 0 ? scheduledFootParts.join(' · ') : '예정된 인터뷰 없음';
+
+  const evalPendingFootText = confirmRequestedCount > 0
+    ? `평가 대기 ${evalPendingCount}건 · 평가 완료 ${evalDoneCount}건 (컨펌요청 ${confirmRequestedCount})`
+    : `평가 대기 ${evalPendingCount}건 · 평가 완료 ${evalDoneCount}건`;
+
+  // 실제 구인·소싱 공고 집계 (구인·소싱 탭과 100% 실시간 동기화)
+  const openPostings = postings.filter(p => p.status === 'OPEN');
+  const openPostingsCount = openPostings.length;
+  const openPostingMetas = openPostings.map(p => getPostingEnrichedMeta(p));
+  const urgentPostingsCount = openPostingMetas.filter(m => m.isUrgent).length;
+  const totalSourcingSent = openPostingMetas.reduce((acc, m) => acc + m.sentCount, 0);
+  const totalSourcingApplicants = openPostingMetas.reduce((acc, m) => acc + m.appliedCount, 0);
+  const totalSourcingUnreviewed = openPostingMetas.reduce((acc, m) => acc + m.unreviewedCount, 0);
+
+  const sortedMgrInterviews = sortDashboardInterviews(scopedInterviews);
+
+  const validStageFilters = ['ALL', '인터뷰 예정', '평가·컨펌 대기', '최종 결과'];
+  if (!validStageFilters.includes(mgr.interviewFilter)) {
+    mgr.interviewFilter = 'ALL';
+  }
+
+  const filteredMgrInterviews = sortedMgrInterviews.filter(inv => {
+    if (mgr.interviewFilter === 'ALL') return true;
+    const stage = normalizeInterviewStage(inv);
+    if (mgr.interviewFilter === '평가·컨펌 대기') {
+      return stage === '평가 대기' || stage === '평가 완료';
+    }
+    return stage === mgr.interviewFilter;
+  });
+
+  const formatShortIntDate = (dtStr = '') => {
+    if (!dtStr) return '일정 조율중';
+    const [datePart, timePart = '14:00'] = String(dtStr).trim().split(/\s+/);
+    const d = new Date(`${datePart}T00:00:00`);
+    const dayNames = ['일', '월', '화', '수', '목', '금', '토'];
+    const dow = !isNaN(d.getTime()) ? dayNames[d.getDay()] : '월';
+    return `${datePart.slice(5).replace('-', '.')} (${dow}) ${timePart}`;
+  };
+
+  const sparkleIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" style="flex-shrink:0;"><path d="M12 2L14.6 9.4L22 12L14.6 14.6L12 22L9.4 14.6L2 12L9.4 9.4L12 2Z"/></svg>`;
+
+  el.innerHTML = `
+    <div class="exec-dashboard-wrap">
+      <!-- 1. 상단 헤더 & CTA -->
+      <div class="exec-greeting-block">
+        <div class="exec-greeting-left">
+          <img src="/zal-will.png" alt="잘될이" class="exec-greeting-mascot" />
+          <div class="exec-greeting-text-wrap">
+            <h2 class="exec-greeting-text">${greetingName}님, 안녕하세요.</h2>
+            <p class="exec-greeting-sub">오늘 확인해야 할 긴급 미충원 TO가 ${urgentPostingsCount}건 있어요.</p>
+          </div>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span class="dash-asof-pill" title="대시보드 집계 기준일">${svgIcon('clock', 12)} 2026.11.16 기준</span>
+          <button type="button" class="btn btn-primary" style="width:170px; height:42px; padding:0 14px; font-size:14.5px; font-weight:700; box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; gap:6px;" onclick="openNewProjectModal()">
+            ${svgIcon('file', 15)} 프로젝트 등록하기
+          </button>
+          <button type="button" class="btn btn-primary" style="width:170px; height:42px; padding:0 14px; font-size:14.5px; font-weight:700; box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; gap:6px;" onclick="openNewTalentModal()">
+            ${svgIcon('user', 15)} 인재 등록하기
+          </button>
+        </div>
+      </div>
+
+      <!-- 2. 상단 KPI 요약 카드 (4열 그리드 — Master와 동일한 2+2 탭 전환 구조: 구인·소싱 2 + 면접·검증 2) -->
+      <section class="exec-kpi-grid">
+        <article class="exec-kpi-card" onclick="jumpToSourcingTabFromMgr('URGENT', 'OPEN')">
+          <div class="exec-kpi-top">
+            <div class="exec-kpi-label-group">
+              <span class="exec-kpi-label">긴급 미충원 TO</span>
+              <span class="exec-kpi-basis-tag">D-15 공고 기준</span>
+            </div>
+            <span class="exec-kpi-icon">${svgIcon('target', 26)}</span>
+          </div>
+          <div class="exec-kpi-value-row">
+            <div class="exec-kpi-main-val">${urgentPostingsCount}<span class="exec-kpi-unit">건</span></div>
+          </div>
+          <div class="exec-kpi-foot">
+            <span>투입 임박 (D-15 이내) · 모집중 ${openPostingsCount}건</span>
+          </div>
+        </article>
+
+        <article class="exec-kpi-card" onclick="jumpToSourcingTabFromMgr('ALL', 'OPEN')">
+          <div class="exec-kpi-top">
+            <div class="exec-kpi-label-group">
+              <span class="exec-kpi-label">진행 중 소싱/매칭</span>
+              <span class="exec-kpi-basis-tag">모집중 공고</span>
+            </div>
+            <span class="exec-kpi-icon">${svgIcon('megaphone', 26)}</span>
+          </div>
+          <div class="exec-kpi-value-row">
+            <div class="exec-kpi-main-val">${openPostingsCount}<span class="exec-kpi-unit">건</span></div>
+          </div>
+          <div class="exec-kpi-foot">
+            <span>제안 발송 ${totalSourcingSent}건 · 지원 ${totalSourcingApplicants}명 · 미검토 ${totalSourcingUnreviewed}명</span>
+          </div>
+        </article>
+
+        <article class="exec-kpi-card" onclick="jumpToInterviewsTabWithStage('인터뷰 예정')">
+          <div class="exec-kpi-top">
+            <div class="exec-kpi-label-group">
+              <span class="exec-kpi-label">인터뷰 예정</span>
+              <span class="exec-kpi-basis-tag">확정 일정 기준</span>
+            </div>
+            <span class="exec-kpi-icon">${svgIcon('calendar', 26)}</span>
+          </div>
+          <div class="exec-kpi-value-row">
+            <div class="exec-kpi-main-val">${scheduledCount}<span class="exec-kpi-unit">건</span></div>
+          </div>
+          <div class="exec-kpi-foot">
+            <span>${scheduledFootText}</span>
+          </div>
+        </article>
+
+        <article class="exec-kpi-card" onclick="jumpToInterviewsTabWithStage('평가·컨펌 대기')">
+          <div class="exec-kpi-top">
+            <div class="exec-kpi-label-group">
+              <span class="exec-kpi-label">평가·컨펌 대기</span>
+              <span class="exec-kpi-basis-tag">진행중 면접</span>
+            </div>
+            <span class="exec-kpi-icon">${svgIcon('award', 26)}</span>
+          </div>
+          <div class="exec-kpi-value-row">
+            <div class="exec-kpi-main-val">${evalPendingCount + evalDoneCount}<span class="exec-kpi-unit">건</span></div>
+          </div>
+          <div class="exec-kpi-foot">
+            <span>${evalPendingFootText}</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- 3. 메인 영역 (좌측 65% / 우측 35% 2단 그리드) -->
+      <div class="mgr-quad-grid">
+        <!-- LEFT 65% COLUMN -->
+        <div class="exec-masonry-col">
+          <!-- [좌측 상단] 미충원 TO별 매칭 파이프라인 -->
+          <section class="exec-widget-card" id="mgrPipelineSection">
+            <div class="exec-widget-header mgr-widget-header-wrap">
+              <div class="exec-widget-title-row">
+                <h3 class="exec-widget-title">미충원 TO 진행 현황</h3>
+              </div>
+              <div class="tl-header-controls">
+                <div class="tl-seg-control">
+                  <button type="button" class="tl-seg-btn ${mgr.pipelineFilter === 'ALL' ? 'active' : ''}" onclick="setMgrPipelineFilter('ALL')">전체</button>
+                  <button type="button" class="tl-seg-btn ${mgr.pipelineFilter === 'PLANNED' ? 'active' : ''}" onclick="setMgrPipelineFilter('PLANNED')">입찰 예정</button>
+                  <button type="button" class="tl-seg-btn ${mgr.pipelineFilter === 'ONGOING' ? 'active' : ''}" onclick="setMgrPipelineFilter('ONGOING')">수행 중</button>
+                  <button type="button" class="tl-seg-btn ${mgr.pipelineFilter === 'URGENT_14' ? 'active' : ''}" onclick="setMgrPipelineFilter('URGENT_14')">긴급 D-14</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="mgr-pipeline-list">
+              ${filteredPipelineItems.length > 0 ? filteredPipelineItems.map(item => {
+                const ddayCls = item.dday <= 10 ? 'urgent' : item.dday <= 14 ? 'warn' : 'normal';
+                return `
+                  <div class="mgr-pipeline-row" onclick="selectProjectDetail('${item.projectId}')">
+                    <div class="mgr-pipeline-info">
+                      <div class="mgr-pipeline-title-line">
+                        <span class="mgr-dday-badge ${ddayCls}">${item.ddayLabel}</span>
+                        <strong class="mgr-pipeline-prj-name" title="${escAttr(item.projectName)}">${item.projectName}</strong>
+                      </div>
+                      <div class="mgr-pipeline-pos-desc">${item.positionsSummary}</div>
+                    </div>
+
+                    <div class="mgr-pipeline-steps" aria-label="매칭 파이프라인 단계">
+                      <button
+                        type="button"
+                        class="mgr-step-pill discovered"
+                        title="클릭하여 AI 발굴 후보 보기"
+                        onclick="handleMgrPipelineStepClick('discovered', '${item.projectId}', '${escAttr(item.projectName)}', '${escAttr(item.clientName)}', '${item.firstOpenSlotId}', ${item.hasPostings}, event)"
+                      >
+                        <span class="mgr-step-label">발굴</span>
+                        <strong>${item.steps.discovered}</strong>
+                      </button>
+                      <span class="mgr-step-arrow">→</span>
+                      <button
+                        type="button"
+                        class="mgr-step-pill proposed"
+                        title="클릭하여 타겟 소싱 제안 현황 보기"
+                        onclick="handleMgrPipelineStepClick('proposed', '${item.projectId}', '${escAttr(item.projectName)}', '${escAttr(item.clientName)}', '${item.firstOpenSlotId}', ${item.hasPostings}, event)"
+                      >
+                        <span class="mgr-step-label">제안</span>
+                        <strong>${item.steps.proposed}</strong>
+                      </button>
+                      <span class="mgr-step-arrow">→</span>
+                      <button
+                        type="button"
+                        class="mgr-step-pill interviewed ${item.steps.interviewed === 0 ? 'muted' : ''}"
+                        title="클릭하여 프로젝트 면접·검증 현황 보기"
+                        onclick="handleMgrPipelineStepClick('interviewed', '${item.projectId}', '${escAttr(item.projectName)}', '${escAttr(item.clientName)}', '${item.firstOpenSlotId}', ${item.hasPostings}, event)"
+                      >
+                        <span class="mgr-step-label">면접</span>
+                        <strong>${item.steps.interviewed}</strong>
+                      </button>
+                      <span class="mgr-step-arrow">→</span>
+                      <button
+                        type="button"
+                        class="mgr-step-pill confirmed"
+                        title="클릭하여 프로젝트 TO 배정 상세 보기"
+                        onclick="handleMgrPipelineStepClick('confirmed', '${item.projectId}', '${escAttr(item.projectName)}', '${escAttr(item.clientName)}', '${item.firstOpenSlotId}', ${item.hasPostings}, event)"
+                      >
+                        <span class="mgr-step-label">확정</span>
+                        <strong>${item.steps.confirmed}/${item.steps.target}</strong>
+                      </button>
+                    </div>
+                  </div>
+                `;
+              }).join('') : `
+                <div class="mgr-empty-state">
+                  선택한 조건에 해당하는 미충원 TO가 없습니다.
+                </div>
+              `}
+            </div>
+          </section>
+
+          <!-- 4. 하단 영역: 인터뷰 운영 현황 (면접·검증 탭과 상태·건수 완전 동기화) -->
+          <section class="exec-widget-card" id="mgrInterviewSection">
+            <div class="exec-widget-header mgr-widget-header-wrap">
+              <div class="exec-widget-title-row">
+                <h3 class="exec-widget-title">인터뷰 운영 현황</h3>
+                <span class="zal-status-pill ${evalPendingCount > 0 ? 'amber' : 'green'}">
+                  평가 대기 ${evalPendingCount}건 · 평가 완료 ${evalDoneCount}건
+                </span>
+              </div>
+              <button type="button" class="exec-header-link-btn" onclick="jumpToInterviewsTabFromMgr()">면접·검증 전체 ›</button>
+            </div>
+
+            <div class="mgr-int-filter-bar" role="tablist" aria-label="인터뷰 상태 필터">
+              ${[
+                { key: 'ALL', label: '전체', count: scopedInterviews.length },
+                { key: '인터뷰 예정', label: '인터뷰 예정', count: scheduledCount },
+                { key: '평가·컨펌 대기', label: '평가·컨펌 대기', count: evalPendingCount + evalDoneCount },
+                { key: '최종 결과', label: '최종 결과', count: finalResultCount }
+              ].map(tab => `
+                <button
+                  type="button"
+                  class="mgr-filter-tab ${mgr.interviewFilter === tab.key ? 'active' : ''}"
+                  onclick="setMgrInterviewFilter('${tab.key}')"
+                >
+                  ${tab.label} (${tab.count})
+                </button>
+              `).join('')}
+            </div>
+
+            <div class="exec-interview-list">
+              ${filteredMgrInterviews.length > 0 ? filteredMgrInterviews.map(inv => {
+                const stage = normalizeInterviewStage(inv);
+                const targetPrj = (projects || []).find(p => p.id === inv.project_id);
+                const candProf = allProfiles.find(p => p.id === inv.candidate_profile_id || p.name === inv.candidate_name);
+                const isNudged = Boolean(mgr.nudgedInterviewIds[inv.id]);
+                const isConfirmRequested = Boolean(mgr.confirmedInterviewIds[inv.id]);
+                const finalResLabel = typeof getInterviewFinalResultLabel === 'function' ? (getInterviewFinalResultLabel(inv) || '선정') : (inv.final_result || '선정');
+
+                const scoreNum = Number(inv.total_score || candProf?.rating || 0);
+                const summaryText = stage === '평가 대기'
+                  ? `면접 완료 · ${inv.interviewer_name || '담당 면접관'} 평가서 미입력 상태`
+                  : (inv.interviewer_opinion || inv.resume_summary || '금융 코어·채널 실무 경력 보유');
+                const dateTimeText = formatShortIntDate(inv.interview_date);
+
+                let statusLabel = stage;
+                let statusTone = 'blue';
+                let actionBtnHtml = '';
+
+                if (stage === '인터뷰 예정') {
+                  statusLabel = '인터뷰 예정';
+                  statusTone = 'blue';
+                  actionBtnHtml = `
+                    <button type="button" class="exec-action-btn mgr-schedule-btn" onclick="openScheduleInterviewModal('${inv.id}')">
+                      일정 변경
+                    </button>
+                  `;
+                } else if (stage === '평가 대기') {
+                  statusLabel = '평가 대기';
+                  statusTone = 'red';
+                  actionBtnHtml = `
+                    <button type="button" class="exec-action-btn ${isNudged ? 'red' : 'mgr-nudge-btn'}" onclick="handleMgrNudgeEvaluation('${inv.id}')">
+                      ${isNudged ? '독촉 발송됨' : '평가 독촉'}
+                    </button>
+                  `;
+                } else if (stage === '평가 완료') {
+                  if (isConfirmRequested) {
+                    statusLabel = '컨펌 요청됨';
+                    statusTone = 'green';
+                    actionBtnHtml = `
+                      <button type="button" class="exec-action-btn green" onclick="openInterviewResultViewModal('${inv.id}')">
+                        컨펌 요청됨 ✓
+                      </button>
+                    `;
+                  } else {
+                    statusLabel = '평가 완료';
+                    statusTone = 'blue';
+                    actionBtnHtml = `
+                      <button type="button" class="exec-action-btn mgr-confirm-btn" onclick="handleMgrRequestExecConfirm('${inv.id}', '${escAttr(inv.candidate_name)}')">
+                        임원 컨펌 요청
+                      </button>
+                    `;
+                  }
+                } else {
+                  statusLabel = `최종 결과 · ${finalResLabel}`;
+                  statusTone = 'green';
+                  actionBtnHtml = `
+                    <button type="button" class="exec-action-btn green" onclick="openInterviewResultViewModal('${inv.id}')">
+                      결과브리핑
+                    </button>
+                  `;
+                }
+
+                return `
+                  <div class="exec-interview-item ${stage === '평가 완료' && isConfirmRequested ? 'is-confirm-requested' : ''}" onclick="openCandidateResumeModal('${inv.id}')">
+                    <div class="exec-int-top-row">
+                      <div class="exec-int-name-group">
+                        <strong class="exec-int-cand-name">${inv.candidate_name}</strong>
+                        <span class="exec-int-cand-meta">${inv.candidate_type} · ${inv.tech_grade}</span>
+                      </div>
+                      <span class="exec-int-status-pill ${statusTone}">
+                        ${statusLabel}
+                      </span>
+                    </div>
+
+                    <div class="exec-int-domain-row">
+                      ${targetPrj ? targetPrj.client : '미래에셋증권'} · ${(inv.domains || []).join('/')}
+                    </div>
+
+                    <div class="exec-int-star-row">
+                      ${scoreNum > 0
+                        ? `<span class="star-mark">★</span><span>${scoreNum.toFixed(1)}</span>`
+                        : `<span style="font-size:12px; color:#64748b; font-weight:500;">${stage === '평가 대기' ? '면접관 평가 미입력' : '평가 전'}</span>`
+                      }
+                    </div>
+
+                    <div class="exec-int-desc-row">
+                      ${summaryText}
+                    </div>
+
+                    <div class="exec-int-bottom-row" onclick="event.stopPropagation();">
+                      <span class="exec-int-date-label">
+                        ${svgIcon('calendar', 14)} ${dateTimeText}
+                      </span>
+                      ${actionBtnHtml}
+                    </div>
+                  </div>
+                `;
+              }).join('') : `
+                <div class="mgr-empty-state" style="grid-column: 1 / -1;">
+                  해당 상태의 인터뷰 항목이 없습니다.
+                </div>
+              `}
+            </div>
+          </section>
+        </div>
+
+        <!-- RIGHT 35% COLUMN: 가용 인력 & 소싱 알림 (상/하 2개 위젯) -->
+        <div class="exec-masonry-col">
+          <!-- 상단 위젯: 내부 가용 인력 (Master 내부 가동률의 차기확정/미배정과 100% 실시간 동기화) -->
+          <section class="exec-widget-card">
+            <div class="exec-widget-header">
+              <div class="exec-widget-title-row">
+                <h3 class="exec-widget-title">내부 가용 인력</h3>
+                <span class="zal-status-pill ${unassignedInternalCount > 0 ? 'amber' : 'green'}">
+                  미배정 ${unassignedInternalCount}명 · 차기확정 ${confirmedInternalCount}명
+                </span>
+              </div>
+              <button type="button" class="exec-header-link-btn" onclick="switchTab('profiles')">인재 DB ›</button>
+            </div>
+
+            <div class="exec-risk-group">
+              ${internalPool.map(person => {
+                const isProposed = Boolean(mgr.proposedInternalIds[person.id]);
+                const isUnassigned = !person.nextAssign;
+                return `
+                  <div class="exec-talent-pool-item ${isUnassigned ? 'mgr-unassigned-highlight' : ''}" onclick="openProfileDetailModal('${person.id}')">
+                    <img src="${getAvatarForId(person.id)}" alt="${person.name}" class="exec-talent-avatar" />
+                    <div class="exec-risk-left">
+                      <div class="exec-talent-top-line">
+                        <strong>${person.name}</strong>
+                        <span class="mgr-avail-badge ${person.rollOffTone}">${person.rollOffLabel}</span>
+                        ${isUnassigned
+                          ? `<span class="mgr-avail-badge red">미배정</span>`
+                          : `<span class="mgr-avail-badge green">차기확정 · ${person.nextAssign.client}</span>`
+                        }
+                      </div>
+                      <div class="exec-talent-tags-line">${person.rankRole}</div>
+                    </div>
+                    <div class="exec-risk-actions" onclick="event.stopPropagation();">
+                      ${isUnassigned ? `
+                        <button type="button" class="exec-action-btn ${isProposed ? 'green' : 'mgr-propose-btn'}" onclick="handleMgrProposeInternal('${person.id}', '${escAttr(person.name)}')">
+                          ${isProposed ? '제안 완료' : '배정 제안'}
+                        </button>
+                      ` : `
+                        <button type="button" class="exec-action-btn mgr-schedule-btn" onclick="selectProjectDetail('${person.nextAssign.projectId}')">
+                          배정 확인
+                        </button>
+                      `}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </section>
+
+          <!-- 하단 위젯: 외부 소싱 알림 -->
+          <section class="exec-widget-card">
+            <div class="exec-widget-header mgr-widget-header-wrap">
+              <div class="exec-widget-title-row">
+                <h3 class="exec-widget-title">외부 소싱 알림</h3>
+              </div>
+              <div class="tl-seg-control">
+                <button type="button" class="tl-seg-btn ${mgr.externalAlertTab === 'ROLLOFF' ? 'active' : ''}" onclick="setMgrExternalAlertTab('ROLLOFF')">철수 예정(${rollOffExternals.length})</button>
+                <button type="button" class="tl-seg-btn ${mgr.externalAlertTab === 'NEW_APPLICANTS' ? 'active' : ''}" onclick="setMgrExternalAlertTab('NEW_APPLICANTS')">신규 지원자(${newApplicantExternals.length})</button>
+              </div>
+            </div>
+
+            <div class="exec-risk-group">
+              ${activeExternalItems.map(item => {
+                const isProposed = Boolean(mgr.proposedExternalIds[item.id]);
+                return `
+                  <div class="exec-talent-pool-item" onclick="openProfileDetailModal('${item.id}')">
+                    <img src="${getAvatarForId(item.id)}" alt="${item.name}" class="exec-talent-avatar" />
+                    <div class="exec-risk-left">
+                      <div class="exec-talent-top-line">
+                        <strong>${item.name}</strong>
+                        <span>${item.meta}</span>
+                        <span class="mgr-ext-badge ${item.badgeCls}">${item.badgeText}</span>
+                      </div>
+                      <div class="exec-talent-tags-line">
+                        ${item.tags.map(t => `#${t}`).join('  ')}
+                      </div>
+                    </div>
+                    <div class="exec-risk-actions" onclick="event.stopPropagation();">
+                      <button type="button" class="exec-action-btn ${isProposed ? 'green' : 'yellow'}" onclick="handleMgrProposeExternal('${item.id}', '${escAttr(item.name)}')">
+                        ${isProposed ? '제안 완료' : '매칭 제안'}
+                      </button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function renderDashboardTab() {
+  const currentRoleGroup = state.data?.currentUser?.role_group || (state.userId === 'u_manager' ? 'MANAGER' : 'MASTER');
+  if (currentRoleGroup === 'MANAGER') {
+    return renderManagerDashboardTab();
+  }
   const { kpis, projects, interviews, postings, permissions } = state.data;
   const allProfiles = state.data.dashboardProfiles || state.data.profiles || [];
   const el = document.getElementById('tab-dashboard');
@@ -2533,13 +3495,21 @@ function renderDashboardTab() {
   ];
   const grades = ['특급', '고급', '중급'];
 
-  // 5. Bottom-Left: Executive Interview Briefing & Approval Queue
-  const sortedInterviews = interviews.slice().sort((a, b) => {
-    const order = { '평가 완료': 1, '면접진행완료': 1, '평가 대기': 2, '인터뷰 진행': 3, '인터뷰 예정': 4, '인터뷰통보완료': 4, '서류 검토': 5, '서류검토중': 5, '최종 결과': 6, '최종선정': 6 };
-    return (order[a.status] || 9) - (order[b.status] || 9);
+  // 5. Bottom-Left: Executive Interview Briefing & Approval Queue (Manager와 동일한 정렬 + 4개 상태 필터 탭 통일)
+  const confirmReqMap = state.managerDashboard?.confirmedInterviewIds || {};
+  const sortedInterviews = sortDashboardInterviews(interviews);
+  const masterIntFilter = state.masterInterviewFilter || '평가·컨펌 대기';
+  const pendingApprovalCount = interviews.filter(i => (typeof normalizeInterviewStage === 'function' ? normalizeInterviewStage(i) : i.status) === '평가 완료').length;
+  const pendingEvalCountMaster = interviews.filter(i => (typeof normalizeInterviewStage === 'function' ? normalizeInterviewStage(i) : i.status) === '평가 대기').length;
+  const confirmRequestedCount = interviews.filter(i => (typeof normalizeInterviewStage === 'function' ? normalizeInterviewStage(i) : i.status) === '평가 완료' && Boolean(confirmReqMap[i.id])).length;
+  const scheduledInterviewCount = interviews.filter(i => (typeof normalizeInterviewStage === 'function' ? normalizeInterviewStage(i) : i.status) === '인터뷰 예정').length;
+  const finalResultCountMaster = interviews.filter(i => (typeof normalizeInterviewStage === 'function' ? normalizeInterviewStage(i) : i.status) === '최종 결과').length;
+  const filteredMasterInterviews = sortedInterviews.filter(inv => {
+    if (masterIntFilter === 'ALL') return true;
+    const st = typeof normalizeInterviewStage === 'function' ? normalizeInterviewStage(inv) : inv.status;
+    if (masterIntFilter === '평가·컨펌 대기') return st === '평가 대기' || st === '평가 완료';
+    return st === masterIntFilter;
   });
-  const pendingApprovalCount = interviews.filter(i => i.status === '평가 완료' || i.status === '면접진행완료').length;
-  const scheduledInterviewCount = interviews.filter(i => ['인터뷰 예정', '인터뷰 진행', '인터뷰통보완료'].includes(i.status)).length;
 
   // 6. Bottom-Right: Risk Watch (Urgent Unfilled TOs + Top External Talent >= 4.5 Ending Soon)
   const urgentUnfilledItems = [];
@@ -2567,6 +3537,12 @@ function renderDashboardTab() {
 
   const totalRiskWatchCount = urgentUnfilledItems.length + starExternalTalents.length;
 
+  const nextMonthForecast = (typeof INTERNAL_UTIL_TREND_MONTHS !== 'undefined' && Array.isArray(INTERNAL_UTIL_TREND_MONTHS))
+    ? INTERNAL_UTIL_TREND_MONTHS.find(m => m.isForecast)
+    : null;
+  const forecastUtilRate = nextMonthForecast ? Number(nextMonthForecast.rate) : 82;
+  const forecastUtilDelta = forecastUtilRate - internalUtilizationRate;
+
   const greetingName = state.data?.currentUser?.name || '조성현 전무';
   const canCreateProject = ['MASTER', 'MANAGER'].includes(state.data?.currentUser?.role_group);
 
@@ -2581,6 +3557,7 @@ function renderDashboardTab() {
           </div>
         </div>
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span class="dash-asof-pill" title="대시보드 집계 기준일">${svgIcon('clock', 12)} 2026.11.16 기준</span>
           ${canCreateProject ? `
             <button type="button" class="btn btn-primary" style="width:170px; height:42px; padding:0 14px; font-size:14.5px; font-weight:700; box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; gap:6px;" onclick="openNewProjectModal()">
               ${svgIcon('file', 15)} 프로젝트 등록하기
@@ -2597,7 +3574,10 @@ function renderDashboardTab() {
         <!-- KPI 1: 입찰 예정 -->
         <article class="exec-kpi-card" onclick="jumpToPlannedProjectsFromDashboard('PLANNED')">
           <div class="exec-kpi-top">
-            <span class="exec-kpi-label">입찰 예정</span>
+            <div class="exec-kpi-label-group">
+              <span class="exec-kpi-label">입찰 예정</span>
+              <span class="exec-kpi-basis-tag">프로젝트 기준</span>
+            </div>
             <span class="exec-kpi-icon">${svgIcon('file', 26)}</span>
           </div>
           <div class="exec-kpi-value-row">
@@ -2611,7 +3591,10 @@ function renderDashboardTab() {
         <!-- KPI 2: 수행 프로젝트 -->
         <article class="exec-kpi-card" onclick="jumpToPlannedProjectsFromDashboard('ONGOING')">
           <div class="exec-kpi-top">
-            <span class="exec-kpi-label">수행 프로젝트</span>
+            <div class="exec-kpi-label-group">
+              <span class="exec-kpi-label">수행 프로젝트</span>
+              <span class="exec-kpi-basis-tag">수행중 기준</span>
+            </div>
             <span class="exec-kpi-icon">${svgIcon('briefcase', 26)}</span>
           </div>
           <div class="exec-kpi-value-row">
@@ -2625,21 +3608,30 @@ function renderDashboardTab() {
         <!-- KPI 3: 내부 가동률 -->
         <article class="exec-kpi-card" onclick="openInternalUtilizationModal()">
           <div class="exec-kpi-top">
-            <span class="exec-kpi-label">내부 가동률</span>
+            <div class="exec-kpi-label-group">
+              <span class="exec-kpi-label">내부 가동률</span>
+              <span class="exec-kpi-basis-tag">정규직 기준</span>
+            </div>
             <span class="exec-kpi-icon">${svgIcon('users', 26)}</span>
           </div>
           <div class="exec-kpi-value-row">
             <div class="exec-kpi-main-val">${internalUtilizationRate}<span class="exec-kpi-unit">%</span> <span class="exec-kpi-sub-val">(${activeInternalCount}/${totalInternalHeadcount})</span></div>
+            <span class="exec-kpi-forecast-chip ${forecastUtilRate < 85 ? 'warn' : 'ok'}" title="11월 말 프로젝트 철수 예정 반영 30일 후 예상 가동률">
+              30일 후 ${forecastUtilRate}% (${forecastUtilDelta >= 0 ? `+${forecastUtilDelta}` : forecastUtilDelta}%p)
+            </span>
           </div>
           <div class="exec-kpi-foot">
-            <span>수행중 ${activeInternalCount}명 · 대기중 ${waitingInternalCount}명 (차기확정 ${nextConfirmedInternalCount}명 · 미확정 ${nextUnconfirmedInternalCount}명)</span>
+            <span>수행중 ${activeInternalCount}명 · 대기 ${waitingInternalCount}명 (차기확정 ${nextConfirmedInternalCount} · 미확정 ${nextUnconfirmedInternalCount})</span>
           </div>
         </article>
 
         <!-- KPI 4: 수행 인원 -->
         <article class="exec-kpi-card" onclick="openDeployedPersonnelModal()">
           <div class="exec-kpi-top">
-            <span class="exec-kpi-label">수행 인원</span>
+            <div class="exec-kpi-label-group">
+              <span class="exec-kpi-label">수행 인원</span>
+              <span class="exec-kpi-basis-tag">사내·외 전체</span>
+            </div>
             <span class="exec-kpi-icon">${svgIcon('award', 26)}</span>
           </div>
           <div class="exec-kpi-value-row">
@@ -2903,16 +3895,38 @@ function renderDashboardTab() {
           })()}
         </section>
 
-        <!-- BOTTOM LEFT: 인터뷰 (2열 서브카드 배치) -->
+        <!-- BOTTOM LEFT: 인터뷰 운영 현황 (2열 서브카드 배치) -->
         <section class="exec-widget-card">
           <div class="exec-widget-header">
             <div class="exec-widget-title-row">
-              <h3 class="exec-widget-title">인터뷰</h3>
+              <h3 class="exec-widget-title">인터뷰 운영 현황</h3>
+              ${confirmRequestedCount > 0 ? `
+                <span class="zal-status-pill blue">
+                  컨펌 요청 도착 ${confirmRequestedCount}건
+                </span>
+              ` : ''}
               <span class="zal-status-pill ${pendingApprovalCount > 0 ? 'amber' : 'green'}">
-                최종컨펌 대기 ${pendingApprovalCount}건 · 예정 ${scheduledInterviewCount}건
+                평가 완료 ${pendingApprovalCount}건 · 인터뷰 예정 ${scheduledInterviewCount}건
               </span>
             </div>
-            <button type="button" class="exec-header-link-btn" onclick="switchTab('interviews')">면접·검증 전체 ›</button>
+            <button type="button" class="exec-header-link-btn" onclick="jumpToInterviewsTabFromMaster()">면접·검증 전체 ›</button>
+          </div>
+
+          <div class="mgr-int-filter-bar" role="tablist" aria-label="인터뷰 상태 필터">
+            ${[
+              { key: 'ALL', label: '전체', count: interviews.length },
+              { key: '인터뷰 예정', label: '인터뷰 예정', count: scheduledInterviewCount },
+              { key: '평가·컨펌 대기', label: '평가·컨펌 대기', count: pendingEvalCountMaster + pendingApprovalCount },
+              { key: '최종 결과', label: '최종 결과', count: finalResultCountMaster }
+            ].map(tab => `
+              <button
+                type="button"
+                class="mgr-filter-tab ${masterIntFilter === tab.key ? 'active' : ''}"
+                onclick="setMasterInterviewFilter('${tab.key}')"
+              >
+                ${tab.label} (${tab.count})
+              </button>
+            `).join('')}
           </div>
 
           <div class="exec-interview-list">
@@ -2926,30 +3940,38 @@ function renderDashboardTab() {
                 return `${datePart.slice(5).replace('-', '.')} (${dow}) ${timePart}`;
               };
 
-              return sortedInterviews.map(inv => {
+              if (filteredMasterInterviews.length === 0) {
+                return `<div class="mgr-empty-state" style="grid-column: 1 / -1;">해당 상태의 인터뷰 항목이 없습니다.</div>`;
+              }
+
+              return filteredMasterInterviews.map(inv => {
                 const targetPrj = projects.find(p => p.id === inv.project_id);
                 const candProf = allProfiles.find(p => p.id === inv.candidate_profile_id || p.name === inv.candidate_name);
-                const isReadyToApprove = inv.status === '평가 완료' || inv.status === '면접진행완료';
-                const isApproved = inv.status === '최종 결과' || inv.status === '최종선정';
-                const isPendingEval = inv.status === '평가 대기';
+                const isConfirmRequested = Boolean(state.managerDashboard?.confirmedInterviewIds?.[inv.id]);
+                const stage = typeof normalizeInterviewStage === 'function' ? normalizeInterviewStage(inv) : inv.status;
+                const isReadyToApprove = stage === '평가 완료';
+                const isApproved = stage === '최종 결과';
+                const isPendingEval = stage === '평가 대기';
+                const finalResLabel = typeof getInterviewFinalResultLabel === 'function' ? (getInterviewFinalResultLabel(inv) || '선정') : (inv.final_result || '선정');
                 const scoreNum = Number(inv.total_score || candProf?.rating || 0);
                 const summaryText = inv.interviewer_opinion || inv.resume_summary || '금융 코어·채널 실무 경력 보유';
                 const dateTimeText = inv.interview_date ? formatShortIntDate(inv.interview_date) : '일정 조율중';
 
                 return `
-                  <div class="exec-interview-item" onclick="openCandidateResumeModal('${inv.id}')">
+                  <div class="exec-interview-item ${isReadyToApprove && isConfirmRequested ? 'is-confirm-requested' : ''}" onclick="openCandidateResumeModal('${inv.id}')">
                     <div class="exec-int-top-row">
                       <div class="exec-int-name-group">
                         <strong class="exec-int-cand-name">${inv.candidate_name}</strong>
                         <span class="exec-int-cand-meta">${inv.candidate_type} · ${inv.tech_grade}</span>
                       </div>
-                      <span class="exec-int-status-pill ${isApproved ? 'green' : isReadyToApprove ? 'blue' : 'amber'}">
-                        ${isApproved ? `최종 · ${inv.final_result || '선정'}` : isReadyToApprove ? '결정대기' : isPendingEval ? '평가대기' : inv.status}
+                      <span class="exec-int-status-pill ${isApproved ? 'green' : isReadyToApprove ? (isConfirmRequested ? 'blue' : 'blue') : isPendingEval ? 'red' : 'blue'}">
+                        ${isApproved ? `최종 결과 · ${finalResLabel}` : isReadyToApprove ? (isConfirmRequested ? '컨펌 요청됨' : '평가 완료') : isPendingEval ? '평가 대기' : '인터뷰 예정'}
                       </span>
                     </div>
 
                     <div class="exec-int-domain-row">
                       ${targetPrj ? targetPrj.client : '미래에셋증권'} · ${(inv.domains || []).join('/')}
+                      ${isReadyToApprove && isConfirmRequested ? `<span class="exec-confirm-req-note"> · 김지영 이사 상신</span>` : ''}
                     </div>
 
                     <div class="exec-int-star-row">
@@ -2964,15 +3986,24 @@ function renderDashboardTab() {
                       <span class="exec-int-date-label">
                         ${svgIcon('calendar', 14)} ${dateTimeText}
                       </span>
-                      ${isReadyToApprove || isApproved ? `
-                        <button type="button" class="exec-action-btn green" onclick="openInterviewResultViewModal('${inv.id}')">
-                          결과브리핑
-                        </button>
-                      ` : `
-                        <button type="button" class="exec-action-btn yellow" onclick="openEvaluateChecklistModal('${inv.id}')">
-                          면접평가 입력
-                        </button>
-                      `}
+                      <div class="exec-int-btn-group">
+                        ${isReadyToApprove ? `
+                          <button type="button" class="exec-action-btn mgr-schedule-btn" onclick="openInterviewResultViewModal('${inv.id}')">
+                            결과브리핑
+                          </button>
+                          <button type="button" class="exec-action-btn mgr-confirm-btn" onclick="openFinalDecisionModal('${inv.id}')">
+                            최종 선정
+                          </button>
+                        ` : isApproved ? `
+                          <button type="button" class="exec-action-btn green" onclick="openInterviewResultViewModal('${inv.id}')">
+                            결과브리핑
+                          </button>
+                        ` : `
+                          <button type="button" class="exec-action-btn yellow" onclick="openEvaluateChecklistModal('${inv.id}')">
+                            면접평가 입력
+                          </button>
+                        `}
+                      </div>
                     </div>
                   </div>
                 `;
@@ -7561,7 +8592,8 @@ function getInterviewStageBadgeMeta(inv) {
     return { stage, label: '평가 대기', cls: 'stage-eval-pending' };
   }
   if (stage === '평가 완료') {
-    return { stage, label: '평가 완료', cls: 'stage-eval-done' };
+    const isConfirmReq = Boolean(state.managerDashboard?.confirmedInterviewIds?.[inv?.id]);
+    return { stage, label: isConfirmReq ? '평가 완료 · 컨펌요청' : '평가 완료', cls: 'stage-eval-done' };
   }
   const resLabel = getInterviewFinalResultLabel(inv) || '선정';
   const subCls = resLabel === '선정' ? 'final-selected' : resLabel === '보류' ? 'final-hold' : 'final-rejected';
@@ -7720,10 +8752,11 @@ function toggleInterviewCardExpand(interviewId, event) {
   renderActiveTab();
 }
 
-function renderInterviewMasonryColumnsHtml(list, permissions, currentUser) {
-  const cols = [[], [], []];
+function renderInterviewMasonryColumnsHtml(list, permissions, currentUser, colCount = 3) {
+  const safeCols = Math.max(1, Number(colCount) || 3);
+  const cols = Array.from({ length: safeCols }, () => []);
   list.forEach((inv, idx) => {
-    cols[idx % 3].push(renderInterviewVerticalCard(inv, idx, permissions, currentUser));
+    cols[idx % safeCols].push(renderInterviewVerticalCard(inv, idx, permissions, currentUser));
   });
   return cols.map(colCards => `<div class="inv-masonry-col">${colCards.join('')}</div>`).join('');
 }
@@ -7786,7 +8819,11 @@ function renderInterviewVerticalCard(inv, idx, permissions, currentUser) {
     communication: inv.total_score || 4.5
   };
 
-  // E. 카드 하단 액션 (상태별 주요 액션 / 보조 액션 분기)
+  // E. 카드 하단 액션 (상태별 주요 액션 / 보조 액션 분기 — 관리자·임원·면접관 역할별 통일)
+  const isManagerRole = currentUser?.role_group === 'MANAGER';
+  const isNudged = Boolean(state.managerDashboard?.nudgedInterviewIds?.[inv.id]);
+  const isConfirmRequested = Boolean(state.managerDashboard?.confirmedInterviewIds?.[inv.id]);
+
   let primaryActionHtml = '';
   let secondaryActionHtml = `
     <button type="button" class="btn btn-outline btn-sm inv-card-btn-sub" onclick="openCandidateResumeModal('${inv.id}')">
@@ -7803,7 +8840,7 @@ function renderInterviewVerticalCard(inv, idx, permissions, currentUser) {
   } else if (stage === '인터뷰 예정') {
     primaryActionHtml = `
       <button type="button" class="btn btn-primary btn-sm inv-card-btn-main" onclick="openScheduleInterviewModal('${inv.id}')">
-        일정·면접관 관리
+        ${isManagerRole ? '일정 변경' : '일정·면접관 관리'}
       </button>
     `;
   } else if (stage === '인터뷰 진행') {
@@ -7813,23 +8850,53 @@ function renderInterviewVerticalCard(inv, idx, permissions, currentUser) {
       </button>
     `;
   } else if (stage === '평가 대기') {
-    primaryActionHtml = `
-      <button type="button" class="btn btn-primary btn-sm inv-card-btn-main" onclick="openEvaluateChecklistModal('${inv.id}')">
-        면접 평가 작성
-      </button>
-    `;
-  } else if (stage === '평가 완료') {
-    primaryActionHtml = `
-      <button type="button" class="btn btn-primary btn-sm inv-card-btn-main" onclick="openInterviewResultViewModal('${inv.id}')">
-        인터뷰 결과 보기
-      </button>
-    `;
-    if (canConfirmFinal) {
+    if (isManagerRole) {
       secondaryActionHtml = `
-        <button type="button" class="btn btn-outline btn-sm inv-card-btn-sub inv-card-btn-confirm" onclick="openFinalDecisionModal('${inv.id}')">
-          최종 결과 확정
+        <button type="button" class="btn btn-outline btn-sm inv-card-btn-sub" onclick="openEvaluateChecklistModal('${inv.id}')">
+          면접 평가 작성
         </button>
       `;
+      primaryActionHtml = `
+        <button type="button" class="btn btn-sm inv-card-btn-main ${isNudged ? 'inv-card-btn-nudge-sent' : 'inv-card-btn-nudge'}" onclick="handleMgrNudgeEvaluation('${inv.id}')">
+          ${isNudged ? '독촉 발송됨' : '평가 독촉'}
+        </button>
+      `;
+    } else {
+      primaryActionHtml = `
+        <button type="button" class="btn btn-primary btn-sm inv-card-btn-main" onclick="openEvaluateChecklistModal('${inv.id}')">
+          면접 평가 작성
+        </button>
+      `;
+    }
+  } else if (stage === '평가 완료') {
+    if (isManagerRole) {
+      secondaryActionHtml = `
+        <button type="button" class="btn btn-outline btn-sm inv-card-btn-sub" onclick="openInterviewResultViewModal('${inv.id}')">
+          인터뷰 결과 보기
+        </button>
+      `;
+      primaryActionHtml = isConfirmRequested ? `
+        <button type="button" class="btn btn-sm inv-card-btn-main inv-card-btn-confirm-done" onclick="openInterviewResultViewModal('${inv.id}')">
+          컨펌 요청됨 ✓
+        </button>
+      ` : `
+        <button type="button" class="btn btn-sm inv-card-btn-main inv-card-btn-confirm-req" onclick="handleMgrRequestExecConfirm('${inv.id}', '${escAttr(inv.candidate_name)}')">
+          임원 컨펌 요청
+        </button>
+      `;
+    } else {
+      primaryActionHtml = `
+        <button type="button" class="btn btn-primary btn-sm inv-card-btn-main" onclick="openInterviewResultViewModal('${inv.id}')">
+          인터뷰 결과 보기
+        </button>
+      `;
+      if (canConfirmFinal) {
+        secondaryActionHtml = `
+          <button type="button" class="btn btn-outline btn-sm inv-card-btn-sub inv-card-btn-confirm" onclick="openFinalDecisionModal('${inv.id}')">
+            최종 결과 확정
+          </button>
+        `;
+      }
     }
   } else {
     // 최종 결과
@@ -7936,13 +9003,13 @@ function renderInterviewVerticalCard(inv, idx, permissions, currentUser) {
             `}
           </div>
         </div>
-
-        <!-- E. 카드 하단 액션 (더보기 선택 시 함께 노출 — 보조 액션 좌측, 프라이머리 CTA 우측 끝 정렬) -->
-        <div class="inv-vcard-actions" onclick="event.stopPropagation();">
-          ${secondaryActionHtml}
-          ${primaryActionHtml}
-        </div>
       ` : ''}
+
+      <!-- E. 카드 하단 액션 (보조 액션 좌측, 프라이머리 CTA 우측 끝 정렬 — 대시보드·면접검증 탭 공통 노출) -->
+      <div class="inv-vcard-actions" onclick="event.stopPropagation();">
+        ${secondaryActionHtml}
+        ${primaryActionHtml}
+      </div>
 
       <!-- 더보기 / 접기 토글 버튼 (항상 카드 최하단에 위치) -->
       <div style="display:flex; justify-content:center;" onclick="event.stopPropagation();">
@@ -8093,8 +9160,8 @@ function renderProjectDetailView(el, prj, postings, interviews, templates, permi
               ? `✓ 전 포지션(${filledSlots}/${totalSlots}명) 배정 완료 · 제안 장표 추출 준비됨`
               : `현재 ${filledSlots}/${totalSlots}명 배정 (${fillRate}%) · 미충원 ${unfilledSlots}명`}
           </span>
-          <button type="button" class="btn btn-primary btn-sm" style="display:inline-flex; align-items:center; gap:6px;" onclick="openProposalSheetModal('${prj.id}')">
-            ${svgIcon('file', 14)} 수행인력 총괄표 · 표준 프로필 장표 추출
+          <button type="button" class="btn btn-primary" style="width:170px; height:42px; padding:0 14px; font-size:14.5px; font-weight:700; box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; gap:6px;" onclick="openProposalSheetModal('${prj.id}')">
+            ${svgIcon('file', 15)} 수행인력 총괄표
           </button>
         ` : ''}
       </div>
@@ -8624,36 +9691,24 @@ function openProposalSheetModal(projectId) {
     return 'proposal-grade-pill grade-mid';
   };
 
-  openModal(`제안서 첨부용 수행인력 총괄표 및 표준 프로필 장표 — ${prj.name}`, `
-    <div class="no-print proposal-action-bar">
-      <div class="proposal-action-bar-left">
-        <span class="proposal-live-badge"><span class="proposal-live-dot"></span>자동 생성 완료</span>
-        <div class="proposal-action-bar-text">
-          <strong>원클릭 제안서 장표</strong>
-          <span>소요 시간 3초 · 기존 수작업 2~3일 대체</span>
-        </div>
-      </div>
-      <div class="proposal-action-bar-btns">
-        <button class="btn btn-outline btn-sm" style="display:inline-flex; align-items:center; gap:5px;" onclick="downloadProposalCsv('${prj.id}')">${svgIcon('download', 14)} 엑셀(CSV) 다운로드</button>
-        <button class="btn btn-primary btn-sm" style="display:inline-flex; align-items:center; gap:5px;" onclick="window.print()">${svgIcon('printer', 14)} 인쇄 / PDF 저장</button>
-      </div>
-    </div>
-
+  openModal(prj.name, `
     <div class="proposal-doc">
-      <!-- [별첨 1] 헤더 -->
+      <!-- 인력 배정 현황 헤더 -->
       <div class="proposal-section-head">
         <div class="proposal-section-head-left">
-          <div class="proposal-eyebrow-row">
-            <span class="proposal-appendix-badge">별첨 1</span>
-            <span class="proposal-eyebrow-en">STAFFING SUMMARY</span>
+          <div class="proposal-title-kpi-row">
+            <h2 class="proposal-section-title">인력 배정 현황</h2>
+            <div class="proposal-kpi-pills">
+              <span class="proposal-kpi-pill neutral">전체 TO <strong>${totalSlotsCount}명</strong></span>
+              <span class="proposal-kpi-pill success">배정 완료 <strong>${assignedCount}명</strong></span>
+              ${openCount > 0 ? `<span class="proposal-kpi-pill pending">충원중 <strong>${openCount}명</strong></span>` : ''}
+            </div>
           </div>
-          <h2 class="proposal-section-title">수행인력 총괄표</h2>
           <p class="proposal-section-sub">${prj.name}</p>
         </div>
-        <div class="proposal-kpi-pills">
-          <span class="proposal-kpi-pill neutral">전체 TO <strong>${totalSlotsCount}명</strong></span>
-          <span class="proposal-kpi-pill success">배정 완료 <strong>${assignedCount}명</strong></span>
-          ${openCount > 0 ? `<span class="proposal-kpi-pill pending">충원중 <strong>${openCount}명</strong></span>` : ''}
+        <div class="no-print proposal-head-actions">
+          <button type="button" class="btn btn-outline btn-sm" onclick="downloadProposalCsv('${prj.id}')">${svgIcon('download', 14)} 엑셀(CSV) 다운로드</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">${svgIcon('printer', 14)} 인쇄 / PDF 저장</button>
         </div>
       </div>
 
@@ -8684,7 +9739,7 @@ function openProposalSheetModal(projectId) {
               <th>성명</th>
               <th class="no-print">소속 구분</th>
               <th>SW기술등급</th>
-              <th>해당분야 경력</th>
+              <th class="no-print">해당분야 경력</th>
               <th>보유 자격증</th>
               <th>핵심 기술스택</th>
             </tr>
@@ -8708,7 +9763,7 @@ function openProposalSheetModal(projectId) {
                   </td>
                   <td class="no-print" style="text-align:center; white-space:nowrap;"><span class="proposal-emp-text">${prof ? prof.employment_type : '전문인력'}</span></td>
                   <td style="text-align:center; white-space:nowrap;"><span class="${getGradePillClass(gradeText)}">${gradeText}</span></td>
-                  <td style="text-align:center; white-space:nowrap;"><span class="proposal-career-text">${prof ? `${prof.experience_years}년` : '—'}</span></td>
+                  <td class="no-print" style="text-align:center; white-space:nowrap;"><span class="proposal-career-text">${prof ? `${prof.experience_years}년` : '—'}</span></td>
                   <td><span class="proposal-cert-text">${prof ? (prof.certifications?.length ? prof.certifications.join(', ') : '—') : '정보처리기사'}</span></td>
                   <td>
                     <div class="proposal-skill-tags">
@@ -8722,15 +9777,11 @@ function openProposalSheetModal(projectId) {
         </table>
       </div>
 
-      <!-- [별첨 2] 투입인력 개인별 표준 프로필 장표 -->
+      <!-- 배정 인력 상세 프로필 -->
       <div class="proposal-section-divider"></div>
       <div class="proposal-section-head compact">
         <div class="proposal-section-head-left">
-          <div class="proposal-eyebrow-row">
-            <span class="proposal-appendix-badge">별첨 2</span>
-            <span class="proposal-eyebrow-en">INDIVIDUAL PROFILES</span>
-          </div>
-          <h2 class="proposal-section-title">투입인력 개인별 표준 프로필 장표</h2>
+          <h2 class="proposal-section-title">배정 인력 상세 프로필</h2>
         </div>
         <div class="proposal-kpi-pills">
           <span class="proposal-kpi-pill neutral">배정 인력 <strong>${assignedCount}명</strong></span>
@@ -8757,7 +9808,7 @@ function openProposalSheetModal(projectId) {
                 </div>
                 <div class="no-print proposal-profile-card-actions">
                   <button type="button" class="btn btn-outline btn-sm proposal-download-btn" onclick="downloadProfileTabFile('${prof.id}', 'profile', this)">
-                    ${svgIcon('download', 13)} 프로필 상세 다운로드
+                    ${svgIcon('download', 13)} 표준 프로필 다운로드
                   </button>
                 </div>
               </div>
@@ -8770,14 +9821,6 @@ function openProposalSheetModal(projectId) {
                 <div class="proposal-detail-cell">
                   <span class="proposal-detail-label">보유 자격증</span>
                   <span class="proposal-detail-value">${prof.certifications?.length ? prof.certifications.join(', ') : '—'}</span>
-                </div>
-                <div class="proposal-detail-cell">
-                  <span class="proposal-detail-label">전문 도메인</span>
-                  <div class="proposal-domain-tags">
-                    ${prof.domains?.length
-                      ? prof.domains.map(d => `<span class="proposal-domain-chip">${d}</span>`).join('')
-                      : '<span class="proposal-detail-value">—</span>'}
-                  </div>
                 </div>
               </div>
             </div>
@@ -11433,7 +12476,11 @@ function getFilteredInterviews(baseList) {
 
     // 1. 상태 필터
     if (ivf.status && ivf.status !== 'ALL') {
-      if (stage !== ivf.status) return false;
+      if (ivf.status === '평가·컨펌 대기') {
+        if (stage !== '평가 대기' && stage !== '평가 완료') return false;
+      } else if (stage !== ivf.status) {
+        return false;
+      }
     }
 
     // 2. 즐겨찾기 필터
@@ -11675,8 +12722,7 @@ function renderInterviewsTab() {
       ${[
         { key: 'ALL', label: '전체', count: scopedInterviews.length },
         { key: '인터뷰 예정', label: '인터뷰 예정', count: scheduledCount },
-        { key: '평가 대기', label: '평가 대기', count: evalPendingCount },
-        { key: '평가 완료', label: '평가 완료', count: evalDoneCount },
+        { key: '평가·컨펌 대기', label: '평가·컨펌 대기', count: evalPendingCount + evalDoneCount },
         { key: '최종 결과', label: '최종 결과', count: finalResultCount }
       ].map(tab => `
         <button

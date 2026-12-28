@@ -1428,15 +1428,11 @@ button, input, select, textarea {
 /* Proposal Document Preview — Modern Executive Sheet */
 .proposal-action-bar {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 18px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  padding: 12px 18px;
-  border-radius: 14px;
+  gap: 8px;
+  margin-bottom: 14px;
 }
 
 .proposal-action-bar-left {
@@ -1492,21 +1488,39 @@ button, input, select, textarea {
 }
 
 .proposal-doc {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  padding: 28px 30px;
-  border-radius: 16px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  border-radius: 0;
   color: #0f172a;
-  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.035);
+  box-shadow: none;
+}
+
+.proposal-footer-bar {
+  margin-top: 22px;
 }
 
 .proposal-section-head {
   display: flex;
   justify-content: space-between;
-  align-items: flex-end;
+  align-items: center;
   flex-wrap: wrap;
   gap: 14px;
   margin-bottom: 18px;
+}
+
+.proposal-title-kpi-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.proposal-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .proposal-section-head.compact {
@@ -1794,16 +1808,18 @@ button, input, select, textarea {
 }
 
 .proposal-profile-list {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
 
 .proposal-profile-card {
   border: 1px solid #e2e8f0;
   border-radius: 14px;
-  padding: 18px 20px;
+  padding: 16px 18px;
   background: #ffffff;
+  display: flex;
+  flex-direction: column;
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
@@ -1815,18 +1831,19 @@ button, input, select, textarea {
 .proposal-profile-card-main {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
+  height: 100%;
 }
 
 .proposal-profile-top {
   display: flex;
-  align-items: center;
-  gap: 14px;
+  align-items: flex-start;
+  gap: 12px;
 }
 
 .proposal-profile-avatar {
-  width: 46px;
-  height: 46px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   object-fit: cover;
   border: 1.5px solid #e2e8f0;
@@ -1902,22 +1919,23 @@ button, input, select, textarea {
 .proposal-download-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   white-space: nowrap;
   border-radius: 9px;
-  padding: 7px 13px;
-  font-size: 12.5px;
+  padding: 6px 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 
 .proposal-profile-details-grid {
   display: grid;
-  grid-template-columns: 1.1fr 1.2fr 1.1fr;
-  gap: 14px;
-  padding: 12px 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  padding: 12px 14px;
   background: #f8fafc;
   border: 1px solid #eef2f6;
   border-radius: 10px;
+  flex: 1;
 }
 
 .proposal-detail-cell {
@@ -1959,6 +1977,7 @@ button, input, select, textarea {
 }
 
 .proposal-empty-box {
+  grid-column: 1 / -1;
   border: 1px dashed #cbd5e1;
   border-radius: 12px;
   padding: 24px;
@@ -1966,6 +1985,12 @@ button, input, select, textarea {
   font-size: 13px;
   color: #64748b;
   background: #f8fafc;
+}
+
+@media (max-width: 860px) {
+  .proposal-profile-list {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* Modal */
@@ -1990,8 +2015,8 @@ button, input, select, textarea {
   border-radius: 18px;
   border: 1.5px solid #e2e8f0;
   width: 100%;
-  max-width: 880px;
-  max-height: 90vh;
+  max-width: min(1160px, 94vw);
+  max-height: 92vh;
   display: flex;
   flex-direction: column;
   box-shadow: 0 20px 50px rgba(15, 23, 42, 0.18);
@@ -1999,7 +2024,7 @@ button, input, select, textarea {
 }
 
 .modal-dialog.util-exec-modal-dialog {
-  max-width: 1040px;
+  max-width: min(1160px, 94vw);
   max-height: 94vh;
   border-radius: 16px;
   border: 1px solid #e5e7eb;
@@ -4422,24 +4447,36 @@ button, input, select, textarea {
 .inv-card-btn-main {
   flex: 1.15;
   margin-left: auto;
-  height: 38px;
-  font-size: 13.5px;
+  height: 35px;
+  font-size: 12.5px;
   font-weight: 600;
-  border-radius: 10px;
+  border-radius: 9px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  background: #1e293b;
+  border: 1px solid #1e293b;
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.inv-card-btn-main:hover {
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #ffffff;
 }
 
 .inv-card-btn-sub {
   flex: 0.85;
-  height: 38px;
-  font-size: 13px;
+  height: 35px;
+  font-size: 12.5px;
   font-weight: 600;
-  border-radius: 10px;
+  border-radius: 9px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  color: #334155;
+  border-color: #cbd5e1;
 }
 
 .inv-card-btn-confirm {
@@ -9894,18 +9931,585 @@ button, input, select, textarea {
   .proposal-section-divider {
     margin: 20px 0 16px !important;
   }
+  .proposal-profile-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
   .proposal-profile-card {
     break-inside: avoid;
     page-break-inside: avoid;
     box-shadow: none !important;
-    padding: 12px 14px !important;
+    padding: 10px 12px !important;
   }
   .proposal-profile-avatar {
-    width: 38px !important;
-    height: 38px !important;
+    width: 34px !important;
+    height: 34px !important;
   }
   .proposal-profile-details-grid {
-    padding: 9px 12px !important;
-    gap: 10px !important;
+    padding: 8px 10px !important;
+    gap: 8px 10px !important;
   }
+}
+
+/* =========================================================================
+   MANAGER (인력/제안 관리자) DEDICATED DASHBOARD
+   ========================================================================= */
+.mgr-quad-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 65fr) minmax(360px, 35fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 1120px) {
+  .mgr-quad-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mgr-widget-header-wrap {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* Pipeline Rows */
+.mgr-pipeline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mgr-pipeline-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 16px;
+  border-radius: 13px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.mgr-pipeline-row:hover {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+@media (max-width: 860px) {
+  .mgr-pipeline-row {
+    grid-template-columns: 1fr;
+    align-items: flex-start;
+  }
+}
+
+.mgr-pipeline-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mgr-pipeline-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mgr-dday-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.3;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mgr-dday-badge.urgent {
+  background: #ef4444;
+  color: #ffffff;
+  border: 1px solid #ef4444;
+}
+
+.mgr-dday-badge.warn {
+  background: #fef2f2;
+  color: #dc2626;
+  border: 1px solid #fecaca;
+}
+
+.mgr-dday-badge.normal {
+  background: #fff7ed;
+  color: #ea580c;
+  border: 1px solid #fed7aa;
+}
+
+.mgr-pipeline-prj-name {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #0f172a;
+  letter-spacing: -0.25px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mgr-pipeline-pos-desc {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mgr-pipeline-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.mgr-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #475569;
+  cursor: pointer;
+  font-family: inherit;
+  transition: transform 0.14s ease, border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.mgr-step-pill:hover {
+  transform: translateY(-1px);
+  border-color: #94a3b8;
+  background: #f1f5f9;
+  box-shadow: 0 2px 5px rgba(15, 23, 42, 0.08);
+}
+
+.mgr-step-pill.proposed:hover {
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+
+.mgr-step-pill.interviewed:hover {
+  background: #fef3c7;
+  border-color: #fcd34d;
+}
+
+.mgr-step-pill.confirmed:hover {
+  background: #fee2e2;
+  border-color: #fca5a5;
+}
+
+.mgr-step-pill strong {
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.mgr-step-pill.proposed {
+  background: #eff6ff;
+  border-color: #dbeafe;
+  color: #2563eb;
+}
+
+.mgr-step-pill.proposed strong {
+  color: #1d4ed8;
+}
+
+.mgr-step-pill.interviewed {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #d97706;
+}
+
+.mgr-step-pill.interviewed strong {
+  color: #b45309;
+}
+
+.mgr-step-pill.interviewed.muted {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+  color: #94a3b8;
+}
+
+.mgr-step-pill.interviewed.muted strong {
+  color: #64748b;
+}
+
+.mgr-step-pill.confirmed {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #dc2626;
+}
+
+.mgr-step-pill.confirmed strong {
+  color: #b91c1c;
+}
+
+.mgr-step-label {
+  font-weight: 600;
+}
+
+.mgr-step-arrow {
+  font-size: 11px;
+  font-weight: 700;
+  color: #cbd5e1;
+  user-select: none;
+}
+
+.mgr-pipeline-action {
+  flex-shrink: 0;
+}
+
+.mgr-ai-rec-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #ffffff;
+  border: 1px solid #0f172a;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.mgr-ai-rec-btn:hover {
+  background: #1e293b;
+  border-color: #1e293b;
+  transform: translateY(-1px);
+}
+
+/* Right Widgets Badges */
+.exec-talent-top-line .mgr-avail-badge,
+.exec-talent-top-line .mgr-ext-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.exec-talent-top-line .mgr-avail-badge.green {
+  background: #ecfdf5;
+  color: #059669;
+  border: 1px solid #a7f3d0;
+}
+
+.exec-talent-top-line .mgr-avail-badge.red {
+  background: #fef2f2;
+  color: #dc2626;
+  border: 1px solid #fecaca;
+}
+
+.exec-talent-top-line .mgr-avail-badge.amber,
+.exec-talent-top-line .mgr-ext-badge.amber {
+  background: #fffbeb;
+  color: #d97706;
+  border: 1px solid #fde68a;
+}
+
+.exec-talent-top-line .mgr-ext-badge.blue {
+  background: #eff6ff;
+  color: #2563eb;
+  border: 1px solid #bfdbfe;
+}
+
+/* Interview Filter Tabs */
+.mgr-int-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mgr-filter-tab {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.mgr-filter-tab:hover {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+.mgr-filter-tab.active {
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+/* Additional Interview Status Pill & Action Button Variants */
+.exec-int-status-pill.red {
+  background: #fef2f2;
+  color: #dc2626;
+  border: 1px solid #fecaca;
+}
+
+.exec-action-btn.mgr-schedule-btn {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  color: #334155;
+}
+
+.exec-action-btn.mgr-schedule-btn:hover {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+
+.exec-action-btn.mgr-nudge-btn {
+  background: #d64545;
+  border-color: #d64545;
+  color: #ffffff;
+}
+
+.exec-action-btn.mgr-nudge-btn:hover {
+  background: #be3636;
+  border-color: #be3636;
+}
+
+.exec-action-btn.mgr-confirm-btn {
+  background: #3b66c4;
+  border-color: #3b66c4;
+  color: #ffffff;
+}
+
+.exec-action-btn.mgr-confirm-btn:hover {
+  background: #2f55ab;
+  border-color: #2f55ab;
+}
+
+.exec-action-btn.mgr-propose-btn {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #2563eb;
+}
+
+.exec-action-btn.mgr-propose-btn:hover {
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+
+.mgr-empty-state {
+  padding: 28px 16px;
+  text-align: center;
+  color: #94a3b8;
+  font-size: 13px;
+  background: #f8fafc;
+  border: 1px dashed #e2e8f0;
+  border-radius: 12px;
+}
+
+/* Shared Interview Card inside Manager Dashboard (2-Column) */
+.inv-vertical-grid.mgr-two-col {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.inv-vertical-grid.mgr-two-col .inv-masonry-col {
+  gap: 12px;
+}
+
+.inv-vertical-grid.mgr-two-col .inv-vertical-card {
+  padding: 15px 16px;
+  gap: 12px;
+  border-radius: 14px;
+  box-shadow: none;
+}
+
+.inv-vertical-grid.mgr-two-col .inv-vertical-card:hover {
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+}
+
+@media (max-width: 720px) {
+  .inv-vertical-grid.mgr-two-col {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Shared Manager Operational Action Buttons on Interview Cards (Muted Solid Tone) */
+.inv-card-btn-nudge {
+  background: #d64545;
+  border: 1px solid #d64545;
+  color: #ffffff;
+}
+
+.inv-card-btn-nudge:hover {
+  background: #be3636;
+  border-color: #be3636;
+  color: #ffffff;
+}
+
+.inv-card-btn-nudge-sent {
+  background: #fef2f2;
+  border: 1px solid #fca5a5;
+  color: #b91c1c;
+  box-shadow: none;
+}
+
+.inv-card-btn-nudge-sent:hover {
+  background: #fee2e2;
+  border-color: #f87171;
+  color: #991b1b;
+}
+
+.inv-card-btn-confirm-req {
+  background: #3b66c4;
+  border: 1px solid #3b66c4;
+  color: #ffffff;
+}
+
+.inv-card-btn-confirm-req:hover {
+  background: #2f55ab;
+  border-color: #2f55ab;
+  color: #ffffff;
+}
+
+.inv-card-btn-confirm-done {
+  background: #e6f7ef;
+  border: 1px solid #6ee7b7;
+  color: #047857;
+  box-shadow: none;
+}
+
+.inv-card-btn-confirm-done:hover {
+  background: #d1fae5;
+  border-color: #34d399;
+  color: #065f46;
+}
+
+/* Unassigned Internal Staff Highlight & Master Confirm-Request Priority Styling */
+.exec-talent-pool-item.mgr-unassigned-highlight {
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.exec-talent-pool-item.mgr-unassigned-highlight:hover {
+  background: #fef3c7;
+  border-color: #fcd34d;
+}
+
+.exec-interview-item.is-confirm-requested {
+  border-color: #93c5fd;
+  background: #f8fbff;
+  box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.14);
+}
+
+.exec-interview-item.is-confirm-requested:hover {
+  background: #eff6ff;
+  border-color: #60a5fa;
+}
+
+.exec-confirm-req-note {
+  color: #2563eb;
+  font-weight: 700;
+}
+
+.exec-int-btn-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.exec-int-btn-group .exec-action-btn {
+  min-width: auto;
+  padding: 0 10px;
+}
+
+/* Dashboard Reference Date Pill, KPI Basis Tags & 30-Day Forecast Chip */
+.dash-asof-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+  white-space: nowrap;
+}
+
+.exec-kpi-label-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.exec-kpi-basis-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #64748b;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.exec-kpi-value-row {
+  flex-wrap: wrap;
+}
+
+.exec-kpi-forecast-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  margin-left: auto;
+}
+
+.exec-kpi-forecast-chip.warn {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #b45309;
+}
+
+.exec-kpi-forecast-chip.ok {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #047857;
 }
