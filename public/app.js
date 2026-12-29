@@ -74,6 +74,17 @@ const state = {
     proposedDiscoveredKeys: {},
     nudgedInterviewIds: {},
     confirmedInterviewIds: {}
+  },
+  internalDashboard: {
+    interviewFilter: 'ALL',
+    referredSlotIds: {},
+    evalOverrides: {},
+    renewalIntentSent: {}
+  },
+  externalDashboard: {
+    availabilityMode: 'ROLLOFF', // 'ROLLOFF' | 'IMMEDIATE'
+    offerStatus: {},             // { [offerId]: 'ACCEPTED' | 'DECLINED' }
+    appliedProjectIds: {}        // { [openId]: true }
   }
 };
 
@@ -3399,10 +3410,1291 @@ function renderManagerDashboardTab() {
   `;
 }
 
+function setInternalInterviewFilter(filterKey) {
+  state.internalDashboard.interviewFilter = filterKey;
+  renderDashboardTab();
+}
+
+function handleInternalDownloadResume(name) {
+  showToast(`📄 ${name}님의 표준 이력서(PDF) 다운로드를 시작했습니다.`);
+}
+
+function handleInternalReferPosition(slotId, projectName, roleName) {
+  if (!state.internalDashboard.referredSlotIds) {
+    state.internalDashboard.referredSlotIds = {};
+  }
+  state.internalDashboard.referredSlotIds[slotId] = true;
+  renderDashboardTab();
+  showToast(`🤝 '${projectName} — ${roleName}' 포지션 지인 추천 링크가 복사되어 추천 접수가 준비되었습니다.`);
+}
+
+function handleInternalRenewalIntent(userId) {
+  if (!state.internalDashboard.renewalIntentSent) {
+    state.internalDashboard.renewalIntentSent = {};
+  }
+  state.internalDashboard.renewalIntentSent[userId] = true;
+  renderDashboardTab();
+  showToast('담당 관리자에게 차기 투입 및 연장 희망 의사를 전달했습니다.');
+}
+
+function getInternalAssignedInterviews() {
+  const { interviews = [], currentUser } = state.data || {};
+  const myUserId = currentUser?.id || 'u_internal_pl';
+  const overrides = state.internalDashboard?.evalOverrides || {};
+
+  // 본인이 면접관으로 지정되었거나 평가 배석에 참여한 건만 필터링 (민감정보·임원컨펌 제외)
+  const rawList = interviews.filter(inv => {
+    const isMainInterviewer = inv.interviewer_user_id === myUserId;
+    const isCoInterviewer = Array.isArray(inv.interviewer_evaluations) &&
+      inv.interviewer_evaluations.some(ev => ev.interviewer_id === myUserId);
+    return isMainInterviewer || isCoInterviewer;
+  });
+
+  const baseDateStr = '2026-11-16';
+  return rawList.map(inv => {
+    const ov = overrides[inv.id];
+    const myEvalRecord = Array.isArray(inv.interviewer_evaluations)
+      ? inv.interviewer_evaluations.find(ev => ev.interviewer_id === myUserId)
+      : null;
+
+    let stage = '면접 예정';
+    if (ov) {
+      stage = '평가 완료';
+    } else if (myEvalRecord || normalizeInterviewStage(inv) === '평가 완료' || normalizeInterviewStage(inv) === '최종 결과') {
+      stage = '평가 완료';
+    } else {
+      const datePart = String(inv.interview_date || '').slice(0, 10);
+      if (datePart && datePart < baseDateStr) {
+        stage = '평가 대기';
+      } else {
+        stage = '면접 예정';
+      }
+    }
+
+    const myScore = ov ? Number(ov.score) : (myEvalRecord ? Number(myEvalRecord.score) : 0);
+    const myComment = ov ? ov.comment : (myEvalRecord ? myEvalRecord.comment : '');
+    const evalDate = ov ? ov.date : (myEvalRecord ? myEvalRecord.date : '');
+
+    return {
+      inv,
+      id: inv.id,
+      stage, // '면접 예정' | '평가 대기' | '평가 완료'
+      myScore,
+      myComment,
+      evalDate
+    };
+  }).sort((a, b) => {
+    const order = { '평가 대기': 1, '면접 예정': 2, '평가 완료': 3 };
+    const diff = (order[a.stage] || 9) - (order[b.stage] || 9);
+    if (diff !== 0) return diff;
+    return String(a.inv.interview_date || '9999').localeCompare(String(b.inv.interview_date || '9999'));
+  });
+}
+
+function selectInternalEvalStar(val) {
+  const input = document.getElementById('internalEvalScoreInput');
+  const label = document.getElementById('internalEvalScoreDisplay');
+  if (input) input.value = String(val);
+  if (label) label.textContent = `${Number(val).toFixed(1)} / 5.0`;
+  document.querySelectorAll('.int-eval-star-btn').forEach(btn => {
+    const starVal = Number(btn.dataset.score || 0);
+    btn.classList.toggle('active', starVal <= Number(val));
+  });
+}
+
+function openInternalEvalModal(interviewId) {
+  const list = getInternalAssignedInterviews();
+  const item = list.find(x => x.id === interviewId);
+  if (!item) return;
+  const inv = item.inv;
+  const defaultScore = item.myScore > 0 ? item.myScore : 4.5;
+  const defaultComment = item.myComment || '';
+
+  openModal(`면접 평가서 작성 — ${inv.candidate_name} (${inv.tech_grade})`, `
+    <form onsubmit="submitInternalEvalForm(event, '${inv.id}')">
+      <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:14px 16px; margin-bottom:16px; display:flex; flex-direction:column; gap:6px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+          <strong style="font-size:15px; color:#0f172a;">${inv.candidate_name} · ${inv.position_name || (inv.domains || []).join('/')}</strong>
+          <span class="zal-status-pill blue">${inv.tech_grade} · 경력 ${inv.experience_years || 9}년</span>
+        </div>
+        <div style="font-size:12.5px; color:#64748b;">
+          ${inv.project_name || '금융 차세대 프로젝트'} · 면접 일시 ${inv.interview_date || '일정 확인중'}
+        </div>
+        <div style="font-size:12.5px; color:#475569; margin-top:2px;">
+          <strong>AI 이력서 요약:</strong> ${inv.resume_summary || '금융 코어·채널 실무 경력 보유'}
+        </div>
+      </div>
+
+      <div class="form-field" style="margin-bottom:16px;">
+        <label style="font-weight:700; color:#0f172a; margin-bottom:8px; display:block;">직무 적합성 종합 별점</label>
+        <input type="hidden" id="internalEvalScoreInput" name="score" value="${defaultScore}" />
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <div class="int-eval-star-group">
+            ${[1, 2, 3, 4, 5].map(n => `
+              <button
+                type="button"
+                class="int-eval-star-btn ${n <= Math.round(defaultScore) ? 'active' : ''}"
+                data-score="${n}"
+                onclick="selectInternalEvalStar(${n})"
+              >★ ${n}.0</button>
+            `).join('')}
+          </div>
+          <strong id="internalEvalScoreDisplay" style="font-size:15px; color:#d97706; margin-left:4px;">${Number(defaultScore).toFixed(1)} / 5.0</strong>
+        </div>
+      </div>
+
+      <div class="form-field" style="margin-bottom:18px;">
+        <label style="font-weight:700; color:#0f172a; margin-bottom:6px; display:block;">직무 적합성 및 실무 역량 코멘트</label>
+        <textarea
+          class="textarea"
+          name="comment"
+          rows="4"
+          required
+          placeholder="후보자의 직무 이해도, 기술 역량, 현업·팀 협업 성향에 대한 면접관 의견을 입력해 주세요."
+        >${defaultComment || '금융 비대면 채널 및 UI/UX 실무 경험이 풍부하며, 현업 요구사항 분석 및 협업 커뮤니케이션 역량이 우수함.'}</textarea>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding-top:12px; border-top:1px solid #f1f5f9;">
+        <span style="font-size:12px; color:#64748b;">※ 저장 시 내 평가 상태가 '평가 완료'로 즉시 반영됩니다.</span>
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="btn btn-outline" onclick="closeModal()">취소</button>
+          <button type="submit" class="btn btn-primary">평가서 저장</button>
+        </div>
+      </div>
+    </form>
+  `);
+}
+
+function submitInternalEvalForm(e, interviewId) {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const score = Number(fd.get('score') || 4.5);
+  const comment = String(fd.get('comment') || '').trim();
+  const inv = (state.data?.interviews || []).find(i => i.id === interviewId);
+
+  if (!state.internalDashboard.evalOverrides) {
+    state.internalDashboard.evalOverrides = {};
+  }
+  state.internalDashboard.evalOverrides[interviewId] = {
+    score,
+    comment,
+    date: '2026-11-16 10:30'
+  };
+  closeModal();
+  renderActiveTab();
+  showToast(`✅ ${inv ? inv.candidate_name : '후보자'} 면접 평가서(★ ${score.toFixed(1)})가 저장되어 '평가 완료'로 변경되었습니다.`);
+}
+
+function openInternalMyEvalViewModal(interviewId) {
+  const list = getInternalAssignedInterviews();
+  const item = list.find(x => x.id === interviewId);
+  if (!item) return;
+  const inv = item.inv;
+  const reviewerName = state.data?.currentUser?.name || '정윤희 부장';
+
+  openModal(`내 면접 평가 보기 — ${inv.candidate_name} (${inv.tech_grade})`, `
+    <div style="display:flex; flex-direction:column; gap:16px;">
+      <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:14px 16px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+          <strong style="font-size:15.5px; color:#0f172a;">${inv.candidate_name} · ${inv.position_name || (inv.domains || []).join('/')}</strong>
+          <span class="zal-status-pill green">평가 완료</span>
+        </div>
+        <div style="font-size:12.5px; color:#64748b;">
+          ${inv.project_name || '금융 차세대 프로젝트'} · ${inv.tech_grade} · 경력 ${inv.experience_years || 9}년
+        </div>
+      </div>
+
+      <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:16px 18px; display:flex; flex-direction:column; gap:10px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+          <span style="font-size:13px; font-weight:700; color:#334155;">면접관: ${reviewerName}</span>
+          <span style="font-size:12px; color:#64748b;">작성일시: ${item.evalDate || '2026-11-13 11:05'}</span>
+        </div>
+        <div style="display:inline-flex; align-items:center; gap:6px; font-size:20px; font-weight:800; color:#d97706;">
+          <span style="color:#f59e0b;">★</span> ${Number(item.myScore || 4.8).toFixed(1)} <span style="font-size:13px; font-weight:600; color:#94a3b8;">/ 5.0</span>
+        </div>
+        <div style="font-size:13.5px; color:#334155; line-height:1.6; background:#f8fafc; padding:12px 14px; border-radius:10px;">
+          ${item.myComment || inv.interviewer_opinion || '금융 채널 UI 컴포넌트 설계 및 현업 피드백 대응력이 검증됨.'}
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <span style="font-size:12px; color:#94a3b8;">※ 후보자 단가 및 임원 최종 컨펌 정보는 권한 정책에 따라 비공개 처리됩니다.</span>
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="btn btn-outline" onclick="openInternalEvalModal('${inv.id}')">평가 수정</button>
+          <button type="button" class="btn btn-primary" onclick="closeModal()">닫기</button>
+        </div>
+      </div>
+    </div>
+  `);
+}
+
+function renderInternalDashboardTab() {
+  const { projects = [], currentUser } = state.data || {};
+  const allProfiles = state.data.dashboardProfiles || state.data.profiles || [];
+  const el = document.getElementById('tab-dashboard');
+  const intState = state.internalDashboard || { interviewFilter: 'ALL', referredSlotIds: {}, evalOverrides: {}, renewalIntentSent: {} };
+
+  const myUserId = currentUser?.id || 'u_internal_pl';
+  const myProfileId = currentUser?.linked_profile_id || (myUserId === 'u_internal_dev' ? 'p_3' : 'p_1');
+  const myProfile = allProfiles.find(p => p.id === myProfileId) || allProfiles[0] || {};
+  const greetingName = currentUser?.name || '정윤희 부장';
+
+  // 정규직 vs 전문계약직 분기 기준
+  const contractType = myProfile.employment_type === '전문계약직' || myUserId === 'u_internal_dev'
+    ? '전문계약직'
+    : '정규직';
+  const isContractWorker = contractType === '전문계약직';
+  const isRenewalIntentSent = Boolean(intState.renewalIntentSent?.[myUserId]);
+
+  // 1. 내가 배정된 인터뷰 목록 (민감정보 제외)
+  const myInterviews = getInternalAssignedInterviews();
+  const hasAssignedInterviews = myInterviews.length > 0;
+  const pendingEvalCount = myInterviews.filter(i => i.stage === '평가 대기').length;
+  const upcomingOnlyCount = myInterviews.filter(i => i.stage === '면접 예정').length;
+  const doneEvalCount = myInterviews.filter(i => i.stage === '평가 완료').length;
+  const activeScheduleCount = pendingEvalCount + upcomingOnlyCount;
+
+  const activeFilter = intState.interviewFilter || 'ALL';
+  const filteredMyInterviews = myInterviews.filter(item => {
+    if (activeFilter === 'ALL') return true;
+    return item.stage === activeFilter;
+  });
+
+  // 2. 좌측 중단: 배정된 면접관 일정
+  const assignedScheduleItems = myInterviews
+    .filter(item => item.stage === '평가 대기' || item.stage === '면접 예정' || Boolean(intState.evalOverrides?.[item.id]))
+    .slice()
+    .sort((a, b) => String(a.inv.interview_date || '9999').localeCompare(String(b.inv.interview_date || '9999')));
+
+  // 3. 사용자별 대시보드 목업 데이터 구성 (정윤희 부장 vs 신은숙 부장)
+  const personaConfig = isContractWorker ? {
+    subtitle: '현재 프로젝트 철수까지 4일, 계약 만료까지 45일 남았어요.',
+    kpi1Title: '나의 계약·수행 상태',
+    kpi1Basis: '계약·투입',
+    kpi1ContractBadge: '계약 만료 D-45',
+    kpi1Foot: '신한증권 외화표시펀드 · 철수 D-4',
+    kpi2ValueHtml: `<span class="int-kpi-prefix">검토 중</span> 1<span class="exec-kpi-unit">건</span>`,
+    kpi2Foot: isRenewalIntentSent ? 'KB증권 외화채권 · 희망 의사 전달 완료' : 'KB증권 외화채권 · 투입 의사 확인 필요',
+    kpi2TargetProjectId: 'prj_2',
+    kpi3ValueHtml: `0<span class="exec-kpi-unit">건</span>`,
+    kpi3Foot: '배정된 면접관 일정 없음',
+    kpi4Pct: 85,
+    kpi4Foot: '최근 업데이트 2026.10.20 · 경력 추가 권장',
+    profileBadge: '재직 · 전문계약직',
+    profileBadgeTone: 'amber',
+    gradeRoleLabel: '특급 · 금융 코어·펀드회계 PL',
+    skillTags: ['펀드회계', '외화채권', '금융코어', 'Java'],
+    timelinePill: '수행 중 1건 · 차기 검토 중 1건',
+    timelineCols: ['11/16 (월)', '11/20 (금)', '12/01 (화)'],
+    currentProject: {
+      id: 'prj_ong_2',
+      name: '신한증권 외화표시펀드 매매 시스템',
+      role: '금융 코어·펀드회계 PL (특급)',
+      period: '2025.01 ~ 2026.11.20',
+      barLabel: '철수 예정 11/20 · D-4',
+      barLeft: 2,
+      barWidth: 44,
+      statusTag: '수행 중',
+      note: '현재 수행 프로젝트 철수 D-4 · 전문계약직 계약 만료 D-45'
+    },
+    nextProject: {
+      id: 'prj_2',
+      name: 'KB증권 외화채권 시가평가 및 펀드회계',
+      role: '외화채권 시가평가 및 펀드결제 응용개발 (특급/고급)',
+      period: '2026.12.01 ~ 2027.08.31 (예정)',
+      status: '검토 중',
+      barLabel: '투입 예정 12/01 · 검토 중',
+      barLeft: 50,
+      barWidth: 48,
+      statusTag: '검토 중',
+      note: '차기 프로젝트 투입 검토 중 · 연장 및 차기 투입 의사 확인 필요'
+    }
+  } : {
+    subtitle: pendingEvalCount > 0
+      ? `작성 대기 중인 면접 평가서가 ${pendingEvalCount}건 있어요.`
+      : '작성 대기 중인 면접 평가서를 모두 완료했어요!',
+    kpi1Title: '나의 수행 상태',
+    kpi1Basis: '현재 투입',
+    kpi1ContractBadge: '',
+    kpi1Foot: '대신증권 연금 경쟁력 강화 · 철수 D-14',
+    kpi2ValueHtml: `1<span class="exec-kpi-unit">건</span>`,
+    kpi2Foot: '입찰 예정 프로젝트 핵심인력 포함',
+    kpi2TargetProjectId: 'prj_1',
+    kpi3ValueHtml: `<span class="int-kpi-prefix">예정</span> ${activeScheduleCount}<span class="exec-kpi-unit">건</span>`,
+    kpi3Foot: pendingEvalCount > 0 ? `평가서 작성 대기 ${pendingEvalCount}건 (D-1)` : '모든 면접 평가서 작성 완료',
+    kpi4Pct: 92,
+    kpi4Foot: '최근 업데이트 2026.11.02 · AI 경력 추출 완료',
+    profileBadge: '재직 · 정규직',
+    profileBadgeTone: 'green',
+    gradeRoleLabel: '특급 · UI/UX 기획',
+    skillTags: ['UI/UX기획', '퇴직연금', '금융UX', 'Figma'],
+    timelinePill: '수행 중 1건 · 차기 제안 1건',
+    timelineCols: ['11/16 (월)', '11/30 (월)', '12/15 (화)'],
+    currentProject: {
+      id: 'prj_ong_1',
+      name: '대신증권 연금 경쟁력 강화',
+      role: 'UI/UX 기획 PL (특급)',
+      period: '2025.04 ~ 2026.11.30',
+      barLabel: '수행 중 · 철수 예정 (11/30)',
+      barLeft: 2,
+      barWidth: 52,
+      statusTag: '수행 중',
+      note: '현재 수행 프로젝트 · 철수 예정 D-14'
+    },
+    nextProject: {
+      id: 'prj_1',
+      name: '미래에셋증권 퇴직연금 차세대 구축',
+      role: '퇴직연금 비대면 채널 UI/UX 기획 PL (특급)',
+      period: '2026.12.15 ~ 2027.10.31 (입찰 예정)',
+      status: '입찰 예정',
+      barLabel: '입찰 예정 · 투입 예정 (12/15)',
+      barLeft: 52,
+      barWidth: 46,
+      statusTag: '차기 제안',
+      note: '입찰 예정 프로젝트 핵심인력 제안 포함'
+    }
+  };
+
+  // 4. 우측 하단: 사내 오픈 포지션 (지인 추천 — 단가 등 민감정보 완전 제외)
+  const baseDate = new Date('2026-11-16T00:00:00');
+  const openReferralPositions = [];
+  projects
+    .filter(p => (p.project_group || 'PLANNED') === 'PLANNED')
+    .forEach(prj => {
+      const deadline = prj.staffing_deadline || '2026-11-30';
+      const targetDate = new Date(`${deadline}T00:00:00`);
+      const dday = Math.max(1, Math.round((targetDate - baseDate) / (1000 * 60 * 60 * 24)));
+      (prj.to_slots || []).forEach(slot => {
+        if (!slot.assigned_profile_id) {
+          openReferralPositions.push({
+            slotId: slot.slot_id,
+            projectId: prj.id,
+            client: prj.client,
+            projectName: prj.name,
+            roleName: slot.role_name,
+            requiredGrade: slot.required_grade,
+            requiredDomain: slot.required_domain,
+            dday
+          });
+        }
+      });
+    });
+  openReferralPositions.sort((a, b) => a.dday - b.dday);
+
+  const formatShortIntDate = (dtStr = '') => {
+    if (!dtStr) return '일정 조율중';
+    const [datePart, timePart = '14:00'] = String(dtStr).trim().split(/\s+/);
+    const d = new Date(`${datePart}T00:00:00`);
+    const dayNames = ['일', '월', '화', '수', '목', '금', '토'];
+    const dow = !isNaN(d.getTime()) ? dayNames[d.getDay()] : '월';
+    return `${datePart.slice(5).replace('-', '.')} (${dow}) ${timePart}`;
+  };
+
+  const sparkleSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L14.6 9.4L22 12L14.6 14.6L12 22L9.4 14.6L2 12L9.4 9.4L12 2Z"/></svg>`;
+  const showRenewalAction = isContractWorker && personaConfig.nextProject.status === '검토 중';
+
+  el.innerHTML = `
+    <div class="exec-dashboard-wrap">
+      <!-- 1. 상단 헤더 & CTA -->
+      <div class="exec-greeting-block">
+        <div class="exec-greeting-left">
+          <img src="/zal-will.png" alt="잘될이" class="exec-greeting-mascot" />
+          <div class="exec-greeting-text-wrap">
+            <h2 class="exec-greeting-text">${greetingName}님, 안녕하세요.</h2>
+            <p class="exec-greeting-sub">${personaConfig.subtitle}</p>
+          </div>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span class="dash-asof-pill" title="대시보드 집계 기준일">${svgIcon('clock', 12)} 2026.11.16 기준</span>
+          <button type="button" class="btn btn-primary" style="min-width:176px; height:42px; padding:0 16px; font-size:14.5px; font-weight:700; box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; gap:6px;" onclick="openEditProfileModal('${myProfileId}')">
+            ${svgIcon('edit', 15)} 내 프로필·이력서 수정
+          </button>
+        </div>
+      </div>
+
+      <!-- 2. 상단 요약 카드 (4열 그리드, 기존 KPI 카드 컴포넌트 재사용) -->
+      <section class="exec-kpi-grid">
+        <!-- KPI 1: 나의 수행 상태 / 나의 계약·수행 상태 -->
+        <article class="exec-kpi-card" onclick="openProfileDetailModal('${myProfileId}')">
+          <div class="exec-kpi-top">
+            <div class="exec-kpi-label-group">
+              <span class="exec-kpi-label">${personaConfig.kpi1Title}</span>
+              <span class="exec-kpi-basis-tag">${personaConfig.kpi1Basis}</span>
+            </div>
+            <span class="exec-kpi-icon">${svgIcon('briefcase', 26)}</span>
+          </div>
+          <div class="exec-kpi-value-row" style="gap:8px;">
+            <span class="int-kpi-active-badge">● 수행 중</span>
+            ${isContractWorker && personaConfig.kpi1ContractBadge ? `
+              <span class="int-kpi-contract-badge">${personaConfig.kpi1ContractBadge}</span>
+            ` : ''}
+          </div>
+          <div class="exec-kpi-foot">
+            <span>${personaConfig.kpi1Foot}</span>
+          </div>
+        </article>
+
+        <!-- KPI 2: 차기 배정 / 제안 -->
+        <article class="exec-kpi-card" onclick="selectProjectDetail('${personaConfig.kpi2TargetProjectId}')">
+          <div class="exec-kpi-top">
+            <div class="exec-kpi-label-group">
+              <span class="exec-kpi-label">차기 배정 / 제안</span>
+              <span class="exec-kpi-basis-tag">배정 현황</span>
+            </div>
+            <span class="exec-kpi-icon">${svgIcon('file', 26)}</span>
+          </div>
+          <div class="exec-kpi-value-row">
+            <div class="exec-kpi-main-val">${personaConfig.kpi2ValueHtml}</div>
+          </div>
+          <div class="exec-kpi-foot">
+            <span>${personaConfig.kpi2Foot}</span>
+          </div>
+        </article>
+
+        <!-- KPI 3: 나의 면접 일정 -->
+        <article class="exec-kpi-card" onclick="${hasAssignedInterviews ? `switchTab('interviews')` : `showToast('현재 배정된 면접관 일정이 없습니다.')`}">
+          <div class="exec-kpi-top">
+            <div class="exec-kpi-label-group">
+              <span class="exec-kpi-label">나의 면접 일정</span>
+              <span class="exec-kpi-basis-tag">면접관 배정</span>
+            </div>
+            <span class="exec-kpi-icon">${svgIcon('calendar', 26)}</span>
+          </div>
+          <div class="exec-kpi-value-row">
+            <div class="exec-kpi-main-val">${personaConfig.kpi3ValueHtml}</div>
+          </div>
+          <div class="exec-kpi-foot">
+            <span>${personaConfig.kpi3Foot}</span>
+          </div>
+        </article>
+
+        <!-- KPI 4: 프로필 최신화 -->
+        <article class="exec-kpi-card" onclick="openEditProfileModal('${myProfileId}')">
+          <div class="exec-kpi-top">
+            <div class="exec-kpi-label-group">
+              <span class="exec-kpi-label">프로필 최신화</span>
+              <span class="exec-kpi-basis-tag">이력서 완성도</span>
+            </div>
+            <span class="exec-kpi-icon">${svgIcon('user', 26)}</span>
+          </div>
+          <div class="exec-kpi-value-row">
+            <div class="exec-kpi-main-val">${personaConfig.kpi4Pct}<span class="exec-kpi-unit">%</span></div>
+          </div>
+          <div class="exec-kpi-foot">
+            <span>${personaConfig.kpi4Foot}</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- 3. 메인 영역 (좌측 65% / 우측 35% 2단 그리드) -->
+      <div class="mgr-quad-grid">
+        <!-- LEFT 65% COLUMN -->
+        <div class="exec-masonry-col">
+          <!-- 상단 카드: 나의 프로젝트 타임라인 -->
+          <section class="exec-widget-card cal-timeline-widget ${!hasAssignedInterviews ? 'int-timeline-expanded' : ''}">
+            <div class="exec-widget-header">
+              <div class="exec-widget-title-row">
+                <h3 class="exec-widget-title">나의 프로젝트 타임라인</h3>
+                <span class="zal-status-pill ${isContractWorker ? 'amber' : 'green'}">${personaConfig.timelinePill}</span>
+              </div>
+              <button type="button" class="exec-header-link-btn" onclick="openProfileDetailModal('${myProfileId}')">수행 이력 전체 ›</button>
+            </div>
+
+            <div class="prj-gantt-table">
+              <div class="prj-gantt-head">
+                <div class="prj-gantt-col-name">프로젝트</div>
+                <div class="prj-gantt-col-track">
+                  ${personaConfig.timelineCols.map(c => `<div class="prj-gantt-date-col">${c}</div>`).join('')}
+                </div>
+                <div class="prj-gantt-col-meta">구분</div>
+              </div>
+
+              <div class="prj-gantt-body">
+                <div class="prj-gantt-row" onclick="openProfileDetailModal('${myProfileId}')">
+                  <div class="prj-gantt-col-name">
+                    <span class="prj-gantt-title" title="${escAttr(personaConfig.currentProject.name)}">${personaConfig.currentProject.name}</span>
+                  </div>
+                  <div class="prj-gantt-col-track">
+                    <div class="prj-gantt-grid-lines">
+                      <span></span><span></span><span></span>
+                    </div>
+                    <div class="prj-gantt-bar green" style="left: ${personaConfig.currentProject.barLeft}%; width: ${personaConfig.currentProject.barWidth}%;">
+                      <span class="prj-gantt-bar-icon">${sparkleSvg}</span>
+                      <span class="prj-gantt-bar-label">${personaConfig.currentProject.barLabel}</span>
+                    </div>
+                  </div>
+                  <div class="prj-gantt-col-meta">
+                    <span class="prj-gantt-count-badge green">${personaConfig.currentProject.statusTag}</span>
+                  </div>
+                </div>
+
+                <div class="prj-gantt-row" onclick="selectProjectDetail('${personaConfig.nextProject.id}')">
+                  <div class="prj-gantt-col-name">
+                    <span class="prj-gantt-title" title="${escAttr(personaConfig.nextProject.name)}">${personaConfig.nextProject.name}</span>
+                  </div>
+                  <div class="prj-gantt-col-track">
+                    <div class="prj-gantt-grid-lines">
+                      <span></span><span></span><span></span>
+                    </div>
+                    <div class="prj-gantt-bar blue" style="left: ${personaConfig.nextProject.barLeft}%; width: ${personaConfig.nextProject.barWidth}%;">
+                      <span class="prj-gantt-bar-icon">${sparkleSvg}</span>
+                      <span class="prj-gantt-bar-label">${personaConfig.nextProject.barLabel}</span>
+                    </div>
+                  </div>
+                  <div class="prj-gantt-col-meta">
+                    <span class="prj-gantt-count-badge blue">${personaConfig.nextProject.statusTag}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            ${(!hasAssignedInterviews || showRenewalAction) ? `
+              <!-- 현재 / 차기 프로젝트 상세 카드 (면접관 배정 없을 때 좌측 영역 균형 + 전문계약직 차기 투입/연장 의사 전달) -->
+              <div class="int-project-detail-cards">
+                <div class="int-prj-detail-card current" onclick="openProfileDetailModal('${myProfileId}')">
+                  <div class="int-prj-detail-left">
+                    <div class="int-prj-detail-top">
+                      <span class="zal-status-pill green">현재 수행 중</span>
+                      ${isContractWorker ? `<span class="int-contract-inline-badge">계약 만료 D-45</span>` : ''}
+                      <span class="int-prj-detail-period">${svgIcon('calendar', 12)} ${personaConfig.currentProject.period}</span>
+                    </div>
+                    <strong class="int-prj-detail-title">${personaConfig.currentProject.name}</strong>
+                    <div class="int-prj-detail-meta">${personaConfig.currentProject.role}</div>
+                    <div class="int-prj-detail-note">${personaConfig.currentProject.note}</div>
+                  </div>
+                </div>
+
+                <div class="int-prj-detail-card next ${showRenewalAction ? 'needs-intent' : ''}" onclick="selectProjectDetail('${personaConfig.nextProject.id}')">
+                  <div class="int-prj-detail-left">
+                    <div class="int-prj-detail-top">
+                      <span class="zal-status-pill ${showRenewalAction ? 'amber' : 'blue'}">차기 · ${personaConfig.nextProject.status}</span>
+                      <span class="int-prj-detail-period">${svgIcon('calendar', 12)} ${personaConfig.nextProject.period}</span>
+                    </div>
+                    <strong class="int-prj-detail-title">${personaConfig.nextProject.name}</strong>
+                    <div class="int-prj-detail-meta">${personaConfig.nextProject.role}</div>
+                    <div class="int-prj-detail-note">${isRenewalIntentSent ? '담당 관리자에게 차기 투입 및 연장 희망 의사가 전달되었습니다.' : personaConfig.nextProject.note}</div>
+                  </div>
+                  ${showRenewalAction ? `
+                    <div class="int-prj-detail-action" onclick="event.stopPropagation();">
+                      ${isRenewalIntentSent ? `
+                        <span class="int-intent-done-badge">✓ 희망 의사 전달 완료</span>
+                      ` : `
+                        <button type="button" class="int-renewal-cta-btn" onclick="handleInternalRenewalIntent('${myUserId}')">
+                          연장/차기 투입 희망
+                        </button>
+                      `}
+                    </div>
+                  ` : ''}
+                </div>
+              </div>
+            ` : ''}
+          </section>
+
+          ${hasAssignedInterviews ? `
+            <!-- 중단 카드: 배정된 면접관 일정 (배정된 면접이 있을 때만 노출) -->
+            <section class="exec-widget-card">
+              <div class="exec-widget-header">
+                <div class="exec-widget-title-row">
+                  <h3 class="exec-widget-title">배정된 면접관 일정</h3>
+                  <span class="zal-status-pill ${pendingEvalCount > 0 ? 'red' : 'blue'}">
+                    평가 대기 ${pendingEvalCount}건 · 면접 예정 ${upcomingOnlyCount}건
+                  </span>
+                </div>
+                <button type="button" class="exec-header-link-btn" onclick="switchTab('interviews')">전체 일정 ›</button>
+              </div>
+
+              <div class="int-schedule-list">
+                ${assignedScheduleItems.map(item => {
+                  const inv = item.inv;
+                  const isPending = item.stage === '평가 대기';
+                  const isDone = item.stage === '평가 완료';
+                  return `
+                    <div class="int-schedule-row ${isPending ? 'is-urgent' : ''}" onclick="openCandidateResumeModal('${inv.id}')">
+                      <div class="int-schedule-time">
+                        <span class="int-schedule-date-chip">${svgIcon('calendar', 13)} ${formatShortIntDate(inv.interview_date)}</span>
+                        <span class="int-schedule-method">${inv.interview_method || '화상(Zoom/Teams)'}</span>
+                      </div>
+                      <div class="int-schedule-info">
+                        <div class="int-schedule-top-line">
+                          <strong>${inv.candidate_name}</strong>
+                          <span class="int-schedule-meta">${inv.position_name || (inv.domains || []).join('/')} · ${inv.tech_grade}</span>
+                          <span class="exec-int-status-pill ${isPending ? 'red' : isDone ? 'green' : 'blue'}">${item.stage}</span>
+                        </div>
+                        <div class="int-schedule-sub">${inv.project_name || '금융 차세대 프로젝트'}</div>
+                      </div>
+                      <div class="int-schedule-actions" onclick="event.stopPropagation();">
+                        <button type="button" class="exec-action-btn mgr-schedule-btn" onclick="openCandidateResumeModal('${inv.id}')">
+                          이력서 미리보기
+                        </button>
+                        ${isPending ? `
+                          <button type="button" class="exec-action-btn mgr-nudge-btn" onclick="openInternalEvalModal('${inv.id}')">
+                            평가서 작성
+                          </button>
+                        ` : isDone ? `
+                          <button type="button" class="exec-action-btn green" onclick="openInternalMyEvalViewModal('${inv.id}')">
+                            내 평가 보기
+                          </button>
+                        ` : ''}
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </section>
+
+            <!-- 4. 하단 영역: 내가 참여한 인터뷰 (배정된 면접이 있을 때만 노출 — 민감정보 마스킹) -->
+            <section class="exec-widget-card" id="internalInterviewSection">
+              <div class="exec-widget-header mgr-widget-header-wrap">
+                <div class="exec-widget-title-row">
+                  <h3 class="exec-widget-title">내가 참여한 인터뷰</h3>
+                  <span class="zal-status-pill gray">면접관 전용 · 민감정보 비공개</span>
+                </div>
+                <button type="button" class="exec-header-link-btn" onclick="switchTab('interviews')">면접·검증 전체 ›</button>
+              </div>
+
+              <div class="mgr-int-filter-bar" role="tablist" aria-label="내 인터뷰 상태 필터">
+                ${[
+                  { key: 'ALL', label: '전체', count: myInterviews.length },
+                  { key: '면접 예정', label: '면접 예정', count: upcomingOnlyCount },
+                  { key: '평가 대기', label: '평가 대기', count: pendingEvalCount },
+                  { key: '평가 완료', label: '평가 완료', count: doneEvalCount }
+                ].map(tab => `
+                  <button
+                    type="button"
+                    class="mgr-filter-tab ${activeFilter === tab.key ? 'active' : ''}"
+                    onclick="setInternalInterviewFilter('${tab.key}')"
+                  >
+                    ${tab.label}(${tab.count})
+                  </button>
+                `).join('')}
+              </div>
+
+              <div class="exec-interview-list">
+                ${filteredMyInterviews.length > 0 ? filteredMyInterviews.map(item => {
+                  const inv = item.inv;
+                  const targetPrj = projects.find(p => p.id === inv.project_id);
+                  const isPending = item.stage === '평가 대기';
+                  const isDone = item.stage === '평가 완료';
+                  const summaryText = inv.resume_summary || '금융 코어·채널 실무 경력 보유';
+
+                  let actionBtnHtml = '';
+                  if (isPending) {
+                    actionBtnHtml = `
+                      <button type="button" class="exec-action-btn mgr-nudge-btn" onclick="openInternalEvalModal('${inv.id}')">
+                        평가서 작성
+                      </button>
+                    `;
+                  } else if (isDone) {
+                    actionBtnHtml = `
+                      <button type="button" class="exec-action-btn green" onclick="openInternalMyEvalViewModal('${inv.id}')">
+                        내 평가 보기
+                      </button>
+                    `;
+                  } else {
+                    actionBtnHtml = `
+                      <button type="button" class="exec-action-btn mgr-schedule-btn" onclick="openCandidateResumeModal('${inv.id}')">
+                        이력서 보기
+                      </button>
+                    `;
+                  }
+
+                  return `
+                    <div class="exec-interview-item" onclick="openCandidateResumeModal('${inv.id}')">
+                      <div class="exec-int-top-row">
+                        <div class="exec-int-name-group">
+                          <strong class="exec-int-cand-name">${inv.candidate_name}</strong>
+                          <span class="exec-int-cand-meta">${inv.tech_grade} · 경력 ${inv.experience_years || 9}년</span>
+                        </div>
+                        <span class="exec-int-status-pill ${isPending ? 'red' : isDone ? 'green' : 'blue'}">
+                          ${item.stage}
+                        </span>
+                      </div>
+
+                      <div class="exec-int-domain-row">
+                        ${targetPrj ? targetPrj.client : '금융권'} · ${inv.position_name || (inv.domains || []).join('/')}
+                      </div>
+
+                      <div class="exec-int-star-row">
+                        ${isDone && item.myScore > 0
+                          ? `<span class="star-mark">★</span><span>내 평가 ${item.myScore.toFixed(1)}</span>`
+                          : `<span style="font-size:12px; color:#64748b; font-weight:500;">${isPending ? '평가서 작성 필요' : '면접 진행 전'}</span>`
+                        }
+                      </div>
+
+                      <div class="exec-int-desc-row">
+                        ${summaryText}
+                      </div>
+
+                      <div class="exec-int-bottom-row" onclick="event.stopPropagation();">
+                        <span class="exec-int-date-label">
+                          ${svgIcon('calendar', 14)} ${formatShortIntDate(inv.interview_date)}
+                        </span>
+                        ${actionBtnHtml}
+                      </div>
+                    </div>
+                  `;
+                }).join('') : `
+                  <div class="mgr-empty-state" style="grid-column: 1 / -1;">
+                    해당 상태의 인터뷰 항목이 없습니다.
+                  </div>
+                `}
+              </div>
+            </section>
+          ` : ''}
+        </div>
+
+        <!-- RIGHT 35% COLUMN: 내 프로필 요약 & 사내 오픈 포지션 -->
+        <div class="exec-masonry-col">
+          <!-- 상단 위젯: 내 프로필 요약 -->
+          <section class="exec-widget-card">
+            <div class="exec-widget-header">
+              <div class="exec-widget-title-row">
+                <h3 class="exec-widget-title">내 프로필 요약</h3>
+              </div>
+              <button type="button" class="exec-header-link-btn" onclick="openEditProfileModal('${myProfileId}')">경력 업데이트 ›</button>
+            </div>
+
+            <div class="int-profile-summary-card">
+              <div class="int-profile-head">
+                <img src="${getAvatarForId(myProfileId)}" alt="${greetingName}" class="int-profile-avatar" />
+                <div class="int-profile-meta">
+                  <div class="int-profile-name-row">
+                    <strong>${greetingName}</strong>
+                    <span class="zal-status-pill ${personaConfig.profileBadgeTone}">${personaConfig.profileBadge}</span>
+                  </div>
+                  <div class="int-profile-grade">${personaConfig.gradeRoleLabel}</div>
+                  <div class="int-profile-sub">경력 ${myProfile.experience_years || 14}년 · ${myProfile.education || '숭실대학교 정보통신공학 학사'}</div>
+                </div>
+              </div>
+
+              <div class="int-skill-tags">
+                ${personaConfig.skillTags.map(tag => `<span class="int-skill-chip">#${tag}</span>`).join('')}
+              </div>
+
+              <div class="int-profile-progress-row">
+                <div class="int-progress-label">
+                  <span>프로필 완성도</span>
+                  <strong>${personaConfig.kpi4Pct}%</strong>
+                </div>
+                <div class="int-progress-track">
+                  <div class="int-progress-fill" style="width: ${personaConfig.kpi4Pct}%;"></div>
+                </div>
+              </div>
+
+              <button type="button" class="int-resume-download-btn" onclick="handleInternalDownloadResume('${escAttr(greetingName)}')">
+                ${svgIcon('download', 15)}
+                <span>표준 이력서 다운로드</span>
+              </button>
+            </div>
+          </section>
+
+          <!-- 하단 위젯: 사내 오픈 포지션 (지인 추천 — 민감정보 제외) -->
+          <section class="exec-widget-card">
+            <div class="exec-widget-header">
+              <div class="exec-widget-title-row">
+                <h3 class="exec-widget-title">사내 오픈 포지션</h3>
+                <span class="zal-status-pill blue">지인 추천 가능</span>
+              </div>
+              <button type="button" class="exec-header-link-btn" onclick="switchTab('sourcing')">전체 공고 ›</button>
+            </div>
+
+            <div class="exec-risk-group">
+              ${openReferralPositions.map(pos => {
+                const isReferred = Boolean(intState.referredSlotIds?.[pos.slotId]);
+                const ddayCls = pos.dday <= 10 ? 'urgent' : pos.dday <= 14 ? 'warn' : 'normal';
+                return `
+                  <div class="int-open-pos-item">
+                    <div class="exec-risk-left">
+                      <div class="mgr-pipeline-title-line">
+                        <span class="mgr-dday-badge ${ddayCls}">D-${pos.dday}</span>
+                        <strong class="int-open-pos-title" title="${escAttr(pos.projectName)}">${pos.client} · ${pos.projectName}</strong>
+                      </div>
+                      <div class="int-open-pos-desc">
+                        ${pos.roleName} · <strong>${pos.requiredGrade}</strong>
+                      </div>
+                    </div>
+                    <div class="exec-risk-actions">
+                      <button type="button" class="exec-action-btn ${isReferred ? 'green' : 'mgr-propose-btn'}" onclick="handleInternalReferPosition('${pos.slotId}', '${escAttr(pos.client)}', '${escAttr(pos.roleName)}')">
+                        ${isReferred ? '추천 완료 ✓' : '지인 추천'}
+                      </button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function toggleExternalAvailabilityMode() {
+  if (!state.externalDashboard) {
+    state.externalDashboard = { availabilityMode: 'ROLLOFF', offerStatus: {}, appliedProjectIds: {} };
+  }
+  const next = state.externalDashboard.availabilityMode === 'IMMEDIATE' ? 'ROLLOFF' : 'IMMEDIATE';
+  state.externalDashboard.availabilityMode = next;
+  renderDashboardTab();
+  showToast(
+    next === 'IMMEDIATE'
+      ? "✅ 가용 상태가 '즉시 투입 가능'으로 전환되었습니다."
+      : "✅ 가용 상태가 '철수 예정 D-4'로 전환되었습니다."
+  );
+}
+
+function handleExternalOfferAction(offerId, decision) {
+  if (!state.externalDashboard.offerStatus) {
+    state.externalDashboard.offerStatus = {};
+  }
+  state.externalDashboard.offerStatus[offerId] = decision;
+  renderDashboardTab();
+  if (decision === 'ACCEPTED') {
+    showToast('매칭 제안을 수락했습니다. 담당자가 곧 면접 일정을 안내해 드립니다.');
+  } else {
+    showToast('해당 매칭 제안을 정중히 거절했습니다.');
+  }
+}
+
+function handleExternalOneClickApply(openId, projectName) {
+  if (!state.externalDashboard.appliedProjectIds) {
+    state.externalDashboard.appliedProjectIds = {};
+  }
+  state.externalDashboard.appliedProjectIds[openId] = true;
+  renderDashboardTab();
+  showToast(`✅ '${projectName}' 프로젝트에 원클릭 지원이 완료되었습니다.`);
+}
+
+function openExternalInterviewScheduleModal(projectName, dateText, roleName) {
+  openModal(`면접 일정 확인 — ${projectName}`, `
+    <div style="display:flex; flex-direction:column; gap:14px;">
+      <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:16px 18px; display:flex; flex-direction:column; gap:8px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+          <strong style="font-size:15.5px; color:#0f172a;">${projectName}</strong>
+          <span class="zal-status-pill blue">면접 예정</span>
+        </div>
+        <div style="font-size:13px; color:#475569;">지원 포지션: <strong style="color:#0f172a;">${roleName}</strong></div>
+        <div style="font-size:13px; color:#475569;">면접 일시: <strong style="color:#2563eb;">${dateText}</strong></div>
+        <div style="font-size:13px; color:#475569;">면접 방식: <strong style="color:#0f172a;">화상 면접 (Zoom / Teams · 시작 10분 전 링크 활성화)</strong></div>
+      </div>
+      <div style="font-size:12.5px; color:#64748b; line-height:1.6;">
+        · 화상 면접 시작 10분 전에 안내된 링크로 입장해 주세요.<br/>
+        · 일정 변경이 필요하시면 담당 소싱 매니저에게 문의해 주세요.
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; padding-top:8px; border-top:1px solid #f1f5f9;">
+        <button type="button" class="btn btn-outline" onclick="showToast('📩 담당 매니저에게 일정 변경 문의를 전달했습니다.'); closeModal();">일정 변경 문의</button>
+        <button type="button" class="btn btn-primary" onclick="closeModal()">확인</button>
+      </div>
+    </div>
+  `);
+}
+
+function handleExternalCareerCertificate(name) {
+  showToast(`📄 ${name}님의 당사 프로젝트 수행 경력증명서(PDF) 발급을 시작했습니다.`);
+}
+
+function renderExternalDashboardTab() {
+  const { currentUser } = state.data || {};
+  const allProfiles = state.data.dashboardProfiles || state.data.profiles || [];
+  const el = document.getElementById('tab-dashboard');
+  const extState = state.externalDashboard || { availabilityMode: 'ROLLOFF', offerStatus: {}, appliedProjectIds: {} };
+
+  const myProfileId = currentUser?.linked_profile_id || 'p_5';
+  const myProfile = allProfiles.find(p => p.id === myProfileId) || {};
+  const greetingName = currentUser?.name || '양동근 과장';
+  const isImmediate = extState.availabilityMode === 'IMMEDIATE';
+
+  // 1. 나에게 온 매칭 제안 (2건)
+  const matchingOffers = [
+    {
+      id: 'ext_offer_1',
+      projectName: '미래에셋증권 퇴직연금 차세대 구축',
+      period: '6개월',
+      workStyle: '여의도 · 상주',
+      rate: '850~900만',
+      role: '퇴직연금 거래계 코어 개발(중급)',
+      deadline: '응답 마감 D-2'
+    },
+    {
+      id: 'ext_offer_2',
+      projectName: '하나증권 퇴직연금 일임형 로보구축',
+      period: '5개월',
+      workStyle: '여의도 · 하이브리드',
+      rate: '850만 협의',
+      role: '수신/신탁 연동 개발(중급)',
+      deadline: '응답 마감 D-3'
+    }
+  ];
+
+  const pendingOfferCount = matchingOffers.filter(o => !extState.offerStatus?.[o.id]).length;
+  const acceptedOfferCount = matchingOffers.filter(o => extState.offerStatus?.[o.id] === 'ACCEPTED').length;
+
+  // 2. 내 직무 맞춤 오픈 프로젝트 (스킬셋 매칭)
+  const recommendedOpenProjects = [
+    {
+      id: 'ext_open_1',
+      projectName: 'KB증권 외화채권 시가평가 및 펀드회계',
+      role: '금융 코어·배치 연동 개발 (중급/고급)',
+      meta: '여의도 · 7개월 · 월 850~920만',
+      matchPct: 93
+    },
+    {
+      id: 'ext_open_2',
+      projectName: '신한증권 외화표시펀드 매매 시스템',
+      role: '수신/결제 인터페이스 개발 (중급)',
+      meta: '여의도 · 6개월 · 월 830~880만',
+      matchPct: 90
+    },
+    {
+      id: 'ext_open_3',
+      projectName: '우리은행 퇴직연금 일마감 정산 배치 고도화',
+      role: '퇴직연금 정산 배치 개발 (중급)',
+      meta: '을지로 · 5개월 · 월 850만 협의',
+      matchPct: 88
+    }
+  ];
+
+  // 3. 나의 지원 및 인터뷰 현황 (기본 1건 + 원클릭 지원 건 실시간 추가)
+  const myApplications = [
+    {
+      id: 'ext_app_1',
+      projectName: 'NH투자증권 연금자산관리 플랫폼 ISP',
+      role: '퇴직연금 거래계 코어·연동 개발(중급)',
+      stage: '면접 예정',
+      stageTone: 'blue',
+      dateText: '11.19(목) 15:00 (화상)',
+      canInspectSchedule: true
+    },
+    ...recommendedOpenProjects
+      .filter(p => Boolean(extState.appliedProjectIds?.[p.id]))
+      .map(p => ({
+        id: `applied_${p.id}`,
+        projectName: p.projectName,
+        role: p.role,
+        stage: '서류 검토',
+        stageTone: 'amber',
+        dateText: '방금 지원 완료 · 담당자 검토 중',
+        canInspectSchedule: false
+      }))
+  ];
+
+  const myKeywords = ['퇴직연금', '거래계 코어', '수신/신탁'];
+
+  el.innerHTML = `
+    <div class="exec-dashboard-wrap">
+      <!-- 1. 상단 헤더 & CTA -->
+      <div class="exec-greeting-block">
+        <div class="exec-greeting-left">
+          <img src="/zal-will.png" alt="잘될이" class="exec-greeting-mascot" />
+          <div class="exec-greeting-text-wrap">
+            <h2 class="exec-greeting-text">${greetingName}님, 안녕하세요.</h2>
+            <p class="exec-greeting-sub">
+              ${isImmediate
+                ? (pendingOfferCount > 0
+                    ? `즉시 투입 가능 상태예요! 도착한 차기 프로젝트 매칭 제안 ${pendingOfferCount}건을 확인해 보세요.`
+                    : '즉시 투입 가능 상태예요! 맞춤 오픈 프로젝트에서 차기 프로젝트를 탐색해 보세요.')
+                : (pendingOfferCount > 0
+                    ? `철수까지 D-4! 도착한 차기 프로젝트 매칭 제안 ${pendingOfferCount}건을 확인해 보세요.`
+                    : '철수까지 D-4! 도착한 매칭 제안에 모두 응답하셨어요.')
+              }
+            </p>
+          </div>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <button
+            type="button"
+            class="ext-avail-toggle-btn ${isImmediate ? 'is-immediate' : 'is-rolloff'}"
+            onclick="toggleExternalAvailabilityMode()"
+            title="클릭하여 나의 가용 상태 전환 (철수 예정 D-4 ↔ 즉시 투입 가능)"
+          >
+            <span class="ext-avail-dot"></span>
+            <span class="ext-avail-label">${isImmediate ? '즉시 투입 가능' : '철수 예정 D-4'}</span>
+            <span class="ext-avail-switch-hint">전환 ⇄</span>
+          </button>
+          <button type="button" class="btn btn-primary" style="min-width:176px; height:42px; padding:0 16px; font-size:14.5px; font-weight:700; box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; gap:6px;" onclick="openEditProfileModal('${myProfileId}')">
+            ${svgIcon('edit', 15)} 이력서·희망조건 수정
+          </button>
+        </div>
+      </div>
+
+      <!-- 2. 상단 요약 카드 (4열 그리드, 기존 KPI 카드 컴포넌트 재사용) -->
+      <section class="exec-kpi-grid">
+        <!-- KPI 1: 나의 가용 상태 -->
+        <article class="exec-kpi-card" onclick="toggleExternalAvailabilityMode()" title="클릭 시 가용 상태 전환">
+          <div class="exec-kpi-top">
+            <div class="exec-kpi-label-group">
+              <span class="exec-kpi-label">나의 가용 상태</span>
+              <span class="exec-kpi-basis-tag">클릭하여 전환</span>
+            </div>
+            <span class="exec-kpi-icon">${svgIcon('clock', 26)}</span>
+          </div>
+          <div class="exec-kpi-value-row">
+            ${isImmediate
+              ? `<span class="int-kpi-active-badge">● 즉시 투입 가능</span>`
+              : `<span class="ext-kpi-rolloff-badge">● 철수 D-4</span>`
+            }
+          </div>
+          <div class="exec-kpi-foot">
+            <span>${isImmediate ? '신규 프로젝트 즉시 착수 가능' : '11.20 이후 즉시 투입 가능'}</span>
+          </div>
+        </article>
+
+        <!-- KPI 2: 도착한 매칭 제안 -->
+        <article class="exec-kpi-card" onclick="document.getElementById('extOffersSection')?.scrollIntoView({ behavior: 'smooth', block: 'start' })">
+          <div class="exec-kpi-top">
+            <div class="exec-kpi-label-group">
+              <span class="exec-kpi-label">도착한 매칭 제안</span>
+              <span class="exec-kpi-basis-tag">차기 프로젝트</span>
+            </div>
+            <span class="exec-kpi-icon">${svgIcon('send', 26)}</span>
+          </div>
+          <div class="exec-kpi-value-row">
+            <div class="exec-kpi-main-val">${pendingOfferCount}<span class="exec-kpi-unit">건</span></div>
+          </div>
+          <div class="exec-kpi-foot">
+            <span>${pendingOfferCount > 0 ? `응답 대기 ${pendingOfferCount}건 · 응답 마감 D-2` : `수락 완료 ${acceptedOfferCount}건 · 일정 조율 중`}</span>
+          </div>
+        </article>
+
+        <!-- KPI 3: 진행 중 인터뷰 -->
+        <article class="exec-kpi-card" onclick="openExternalInterviewScheduleModal('NH투자증권 연금자산관리 플랫폼 ISP', '11.19(목) 15:00 (화상)', '퇴직연금 거래계 코어·연동 개발(중급)')">
+          <div class="exec-kpi-top">
+            <div class="exec-kpi-label-group">
+              <span class="exec-kpi-label">진행 중 인터뷰</span>
+              <span class="exec-kpi-basis-tag">일정 확정</span>
+            </div>
+            <span class="exec-kpi-icon">${svgIcon('calendar', 26)}</span>
+          </div>
+          <div class="exec-kpi-value-row">
+            <div class="exec-kpi-main-val">1<span class="exec-kpi-unit">건</span></div>
+          </div>
+          <div class="exec-kpi-foot">
+            <span>11.19(목) 15:00 화상 면접 예정</span>
+          </div>
+        </article>
+
+        <!-- KPI 4: 나의 희망 조건 -->
+        <article class="exec-kpi-card" onclick="openEditProfileModal('${myProfileId}')">
+          <div class="exec-kpi-top">
+            <div class="exec-kpi-label-group">
+              <span class="exec-kpi-label">나의 희망 조건</span>
+              <span class="exec-kpi-basis-tag">희망 단가</span>
+            </div>
+            <span class="exec-kpi-icon">${svgIcon('dollar', 26)}</span>
+          </div>
+          <div class="exec-kpi-value-row">
+            <div class="exec-kpi-main-val"><span class="int-kpi-prefix">월</span> 850<span class="exec-kpi-unit">만원</span></div>
+          </div>
+          <div class="exec-kpi-foot">
+            <span>프리랜서 · 중급 · 퇴직연금/거래계 코어</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- 3. 메인 영역 (좌측 65% / 우측 35% 2단 그리드) -->
+      <div class="mgr-quad-grid">
+        <!-- LEFT 65% COLUMN -->
+        <div class="exec-masonry-col">
+          <!-- 상단 카드: 도착한 매칭 제안 (우선 노출) -->
+          <section class="exec-widget-card" id="extOffersSection">
+            <div class="exec-widget-header">
+              <div class="exec-widget-title-row">
+                <h3 class="exec-widget-title">나에게 온 매칭 제안</h3>
+                <span class="zal-status-pill ${pendingOfferCount > 0 ? 'blue' : 'green'}">
+                  ${pendingOfferCount > 0 ? `응답 대기 ${pendingOfferCount}건` : '응답 완료'}
+                </span>
+              </div>
+              <span class="dash-asof-pill" title="집계 기준일">${svgIcon('clock', 12)} 2026.11.16 기준</span>
+            </div>
+
+            <div class="ext-offer-list">
+              ${matchingOffers.map(offer => {
+                const status = extState.offerStatus?.[offer.id] || 'PENDING';
+                const isAccepted = status === 'ACCEPTED';
+                const isDeclined = status === 'DECLINED';
+                return `
+                  <div class="ext-offer-card ${isAccepted ? 'is-accepted' : isDeclined ? 'is-declined' : ''}">
+                    <div class="ext-offer-main">
+                      <div class="ext-offer-top-line">
+                        <strong class="ext-offer-title">${offer.projectName}</strong>
+                        ${isAccepted
+                          ? `<span class="zal-status-pill green">수락 완료 (일정 조율 중)</span>`
+                          : isDeclined
+                            ? `<span class="zal-status-pill gray">거절됨</span>`
+                            : `<span class="zal-status-pill amber">${offer.deadline}</span>`
+                        }
+                      </div>
+                      <div class="ext-offer-role">${offer.role}</div>
+                      <div class="ext-offer-meta-chips">
+                        <span class="ext-meta-chip">${svgIcon('clock', 12)} 예상 기간 <strong>${offer.period}</strong></span>
+                        <span class="ext-meta-chip">${svgIcon('pin', 12)} ${offer.workStyle}</span>
+                        <span class="ext-meta-chip rate">${svgIcon('dollar', 12)} 제시 단가 <strong>${offer.rate}</strong></span>
+                      </div>
+                    </div>
+
+                    <div class="ext-offer-actions">
+                      ${isAccepted ? `
+                        <span class="int-intent-done-badge">✓ 수락 완료 (일정 조율 중)</span>
+                      ` : isDeclined ? `
+                        <span class="ext-declined-badge">거절됨</span>
+                      ` : `
+                        <button type="button" class="ext-accept-btn" onclick="handleExternalOfferAction('${offer.id}', 'ACCEPTED')">
+                          제안 수락
+                        </button>
+                        <button type="button" class="ext-decline-btn" onclick="handleExternalOfferAction('${offer.id}', 'DECLINED')">
+                          정중히 거절
+                        </button>
+                      `}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </section>
+
+          <!-- 하단 카드: 나의 지원 및 인터뷰 현황 -->
+          <section class="exec-widget-card">
+            <div class="exec-widget-header">
+              <div class="exec-widget-title-row">
+                <h3 class="exec-widget-title">나의 지원 및 인터뷰 현황</h3>
+                <span class="zal-status-pill blue">진행 중 ${myApplications.length}건</span>
+              </div>
+              <button type="button" class="exec-header-link-btn" onclick="switchTab('sourcing')">오픈 공고 더보기 ›</button>
+            </div>
+
+            <div class="ext-app-list">
+              ${myApplications.map(app => `
+                <div class="ext-app-row">
+                  <div class="ext-app-left">
+                    <div class="ext-app-top-line">
+                      <span class="zal-status-pill ${app.stageTone}">${app.stage}</span>
+                      <strong class="ext-app-title">${app.projectName}</strong>
+                    </div>
+                    <div class="ext-app-sub">
+                      <span>${app.role}</span>
+                      <span class="ext-app-sep">·</span>
+                      <span class="ext-app-date">${svgIcon('calendar', 12)} ${app.dateText}</span>
+                    </div>
+                  </div>
+                  <div class="ext-app-action">
+                    ${app.canInspectSchedule ? `
+                      <button type="button" class="exec-action-btn mgr-schedule-btn" onclick="openExternalInterviewScheduleModal('${escAttr(app.projectName)}', '${escAttr(app.dateText)}', '${escAttr(app.role)}')">
+                        면접 일정 확인
+                      </button>
+                    ` : `
+                      <span class="zal-status-pill gray">접수 완료</span>
+                    `}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+        </div>
+
+        <!-- RIGHT 35% COLUMN: 내 프로필 요약 & 맞춤 오픈 프로젝트 -->
+        <div class="exec-masonry-col">
+          <!-- 상단 위젯: 내 프로필 & 가용 일정 -->
+          <section class="exec-widget-card">
+            <div class="exec-widget-header">
+              <div class="exec-widget-title-row">
+                <h3 class="exec-widget-title">내 프로필 요약</h3>
+              </div>
+              <button type="button" class="exec-header-link-btn" onclick="openEditProfileModal('${myProfileId}')">AI 이력서 업데이트 ›</button>
+            </div>
+
+            <div class="int-profile-summary-card">
+              <div class="int-profile-head">
+                <img src="${getAvatarForId(myProfileId)}" alt="${greetingName}" class="int-profile-avatar" />
+                <div class="int-profile-meta">
+                  <div class="int-profile-name-row">
+                    <strong>${greetingName}</strong>
+                    <span class="zal-status-pill blue">프리랜서 · 중급</span>
+                  </div>
+                  <div class="int-profile-grade">희망 단가 월 850만</div>
+                  <div class="int-profile-sub">경력 ${myProfile.experience_years || 7}년 · 현재 수행 종료일 2026.11.20</div>
+                </div>
+              </div>
+
+              <div class="ext-profile-info-grid">
+                <div class="ext-info-cell">
+                  <span>현재 가용 상태</span>
+                  <strong style="color:${isImmediate ? '#059669' : '#c2410c'};">${isImmediate ? '즉시 투입 가능' : '철수 예정 D-4'}</strong>
+                </div>
+                <div class="ext-info-cell">
+                  <span>수행 종료 예정일</span>
+                  <strong>2026.11.20</strong>
+                </div>
+              </div>
+
+              <div class="int-skill-tags">
+                ${myKeywords.map(k => `<span class="int-skill-chip">#${k}</span>`).join('')}
+              </div>
+            </div>
+          </section>
+
+          <!-- 하단 위젯: 내 직무 맞춤 오픈 프로젝트 -->
+          <section class="exec-widget-card">
+            <div class="exec-widget-header">
+              <div class="exec-widget-title-row">
+                <h3 class="exec-widget-title">맞춤 오픈 프로젝트</h3>
+                <span class="zal-status-pill green">스킬셋 매칭</span>
+              </div>
+              <button type="button" class="exec-header-link-btn" onclick="switchTab('sourcing')">전체 보기 ›</button>
+            </div>
+
+            <div class="exec-risk-group">
+              ${recommendedOpenProjects.map(item => {
+                const isApplied = Boolean(extState.appliedProjectIds?.[item.id]);
+                return `
+                  <div class="int-open-pos-item">
+                    <div class="exec-risk-left">
+                      <div class="mgr-pipeline-title-line">
+                        <span class="zal-status-pill blue" style="padding:1px 7px; font-size:11px;">적합 ${item.matchPct}%</span>
+                        <strong class="int-open-pos-title" title="${escAttr(item.projectName)}">${item.projectName}</strong>
+                      </div>
+                      <div class="int-open-pos-desc">${item.role}</div>
+                      <div class="ext-open-pos-meta">${item.meta}</div>
+                    </div>
+                    <div class="exec-risk-actions">
+                      <button type="button" class="exec-action-btn ${isApplied ? 'green' : 'mgr-propose-btn'}" onclick="handleExternalOneClickApply('${item.id}', '${escAttr(item.projectName)}')">
+                        ${isApplied ? '지원 완료 ✓' : '원클릭 지원'}
+                      </button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- 4. 하단 배너: 당사와 함께한 프로젝트 이력 (경력증명서 발급) -->
+      <section class="ext-history-banner">
+        <div class="ext-history-banner-left">
+          <span class="ext-history-icon">${svgIcon('award', 18)}</span>
+          <div>
+            <strong>당사와 함께한 프로젝트 이력</strong>
+            <span>교보생명 퇴직연금 코어 시스템 고도화 등 총 ${myProfile.resourced_count || 2}건 수행 완료 · 기검증 우수 파트너</span>
+          </div>
+        </div>
+        <button type="button" class="exec-action-btn mgr-schedule-btn" onclick="handleExternalCareerCertificate('${escAttr(greetingName)}')">
+          경력증명서 발급 ›
+        </button>
+      </section>
+    </div>
+  `;
+}
+
 function renderDashboardTab() {
-  const currentRoleGroup = state.data?.currentUser?.role_group || (state.userId === 'u_manager' ? 'MANAGER' : 'MASTER');
+  const currentRoleGroup = state.data?.currentUser?.role_group || (state.userId === 'u_manager' ? 'MANAGER' : state.userId === 'u_internal_pl' || state.userId === 'u_internal_dev' ? 'INTERNAL' : state.userId === 'u_external' || state.userId === 'guest_external' ? 'EXTERNAL' : 'MASTER');
   if (currentRoleGroup === 'MANAGER') {
     return renderManagerDashboardTab();
+  }
+  if (currentRoleGroup === 'INTERNAL') {
+    return renderInternalDashboardTab();
+  }
+  if (currentRoleGroup === 'EXTERNAL') {
+    return renderExternalDashboardTab();
   }
   const { kpis, projects, interviews, postings, permissions } = state.data;
   const allProfiles = state.data.dashboardProfiles || state.data.profiles || [];
