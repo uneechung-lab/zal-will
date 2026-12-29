@@ -3,7 +3,7 @@ const path = require('node:path');
 const os = require('node:os');
 const zlib = require('node:zlib');
 
-const TMP_STORE_PATH = path.join(os.tmpdir(), 'zalwill-vercel-store-v33.json');
+const TMP_STORE_PATH = path.join(os.tmpdir(), 'zalwill-vercel-store-v34.json');
 
 function getInitialStore() {
   return {
@@ -12,7 +12,7 @@ function getInitialStore() {
       { id: 'u_manager', name: '김지영 이사', title: '제안PM / 인력소싱 관리자', department: '전략제안·소싱팀', role_group: 'MANAGER', linked_profile_id: null, perm_all_profiles: 1, perm_pm_pl: 1, perm_interviewer: 1, perm_sensitive_info: 1 },
       { id: 'u_internal_pl', name: '정윤희 부장', title: '정규직 (UI/UX 기획 PL)', department: 'UI/UX전략팀', role_group: 'INTERNAL', linked_profile_id: 'p_1', perm_all_profiles: 1, perm_pm_pl: 1, perm_interviewer: 1, perm_sensitive_info: 0 },
       { id: 'u_internal_dev', name: '신은숙 부장', title: '전문계약직 (백엔드 개발)', department: '코어뱅킹팀', role_group: 'INTERNAL', linked_profile_id: 'p_3', perm_all_profiles: 0, perm_pm_pl: 0, perm_interviewer: 0, perm_sensitive_info: 0 },
-      { id: 'u_external', name: '양동근 과장', title: '프리랜서 (계정계)', department: '외부 인재풀', role_group: 'EXTERNAL', linked_profile_id: 'p_5', perm_all_profiles: 0, perm_pm_pl: 0, perm_interviewer: 0, perm_sensitive_info: 0 }
+      { id: 'u_external', name: '양동근 과장', title: '프리랜서 (계정계)', department: '외부 인재풀', role_group: 'EXTERNAL', linked_profile_id: 'p_5', perm_all_profiles: 0, perm_pm_pl: 0, perm_interviewer: 1, perm_sensitive_info: 0 }
     ],
     profiles: [
       {
@@ -774,7 +774,7 @@ function getInitialStore() {
         career_highlight: 'NH투자증권 글로벌 채권 및 외화펀드 결제 시스템 구축 (백엔드 개발, 2024.03 ~ 2026.09)',
         tech_grade: '고급', skills: ['Java', 'Spring Boot', 'Oracle', '펀드회계', 'Spring Cloud'], domains: ['채권', '펀드'],
         status: '평가 대기', final_result: '', interview_date: '2026-11-20 10:00', interview_method: '화상(Zoom/Teams)',
-        interviewer_user_id: 'u_internal_pl', interviewer_name: '정윤희 부장', template_id: 'tpl_bond_fund',
+        interviewer_user_id: 'u_internal_pl', interviewer_name: '정윤희 부장', co_interviewer_user_id: 'u_external', co_interviewer_name: '양동근 과장', template_id: 'tpl_bond_fund',
         checklist_results: [], competency_scores: null, interviewer_evaluations: [],
         total_score: 0, interviewer_opinion: '', final_decision_note: '', verified: false, favorite: false, created_at: '2026-11-13'
       },
@@ -850,7 +850,7 @@ function getEffectivePermissions(user) {
   if (user.role_group === 'INTERNAL') {
     return { role_group: 'INTERNAL', can_view_all_profiles: Boolean(user.perm_all_profiles), can_edit_own_profile: true, can_manage_projects: Boolean(user.perm_pm_pl), can_extract_proposal: Boolean(user.perm_pm_pl), can_apply_jobs: true, can_manage_postings: false, can_schedule_interviews: Boolean(user.perm_pm_pl), can_evaluate_interviews: Boolean(user.perm_interviewer), can_view_sensitive_info: false, can_manage_permissions: false };
   }
-  return { role_group: 'EXTERNAL', can_view_all_profiles: false, can_edit_own_profile: true, can_manage_projects: false, can_extract_proposal: false, can_apply_jobs: true, can_manage_postings: false, can_schedule_interviews: false, can_evaluate_interviews: false, can_view_sensitive_info: false, can_manage_permissions: false };
+  return { role_group: 'EXTERNAL', can_view_all_profiles: false, can_edit_own_profile: true, can_manage_projects: false, can_extract_proposal: false, can_apply_jobs: true, can_manage_postings: false, can_schedule_interviews: false, can_evaluate_interviews: Boolean(user.perm_interviewer), can_view_sensitive_info: false, can_manage_permissions: false };
 }
 
 function xmlToStructuredText(xmlStr) {
@@ -1913,8 +1913,9 @@ module.exports = async (req, res) => {
     }));
 
     const sanitizedInterviews = store.interviews.map(inv => {
-      const isOwnInterviewer = Boolean(currentUser && inv.interviewer_user_id === currentUser.id);
+      const isOwnInterviewer = Boolean(currentUser && (inv.interviewer_user_id === currentUser.id || inv.co_interviewer_user_id === currentUser.id));
       const isInternalRole = currentUser?.role_group === 'INTERNAL';
+      const isExternalRole = currentUser?.role_group === 'EXTERNAL';
       const canSeeRate = Boolean(perms.can_view_sensitive_info);
       const canSeeConfidentialNote = Boolean(perms.can_view_sensitive_info || currentUser?.role_group === 'MANAGER');
       return {
@@ -1922,7 +1923,7 @@ module.exports = async (req, res) => {
         desired_rate: canSeeRate ? inv.desired_rate : null,
         final_decision_note: canSeeConfidentialNote ? (inv.final_decision_note || '') : '',
         is_assigned_to_me: isOwnInterviewer,
-        hide_sensitive_for_interviewer: isInternalRole && !canSeeRate
+        hide_sensitive_for_interviewer: (isInternalRole || isExternalRole) && !canSeeRate
       };
     });
 
@@ -2332,7 +2333,7 @@ module.exports = async (req, res) => {
           const interviewer = store.users.find(u => u.id === body.interviewer_user_id);
           inv.interviewer_user_id = body.interviewer_user_id;
           inv.interviewer_name = interviewer ? interviewer.name : (inv.interviewer_name || '정윤희 부장');
-          if (interviewer && interviewer.role_group === 'INTERNAL') interviewer.perm_interviewer = 1;
+          if (interviewer && (interviewer.role_group === 'INTERNAL' || interviewer.role_group === 'EXTERNAL')) interviewer.perm_interviewer = 1;
         }
         if (body.template_id) inv.template_id = body.template_id;
       } else if (body.decision === 'HOLD') {
@@ -2364,7 +2365,7 @@ module.exports = async (req, res) => {
       inv.interviewer_name = interviewer ? interviewer.name : '정윤희 부장';
       inv.template_id = body.template_id;
       if (body.invite_message) inv.invite_message = body.invite_message;
-      if (interviewer && interviewer.role_group === 'INTERNAL') interviewer.perm_interviewer = 1;
+      if (interviewer && (interviewer.role_group === 'INTERNAL' || interviewer.role_group === 'EXTERNAL')) interviewer.perm_interviewer = 1;
       saveStore(store);
     }
     return send(200, { ok: true, status: inv?.status });
@@ -2435,7 +2436,7 @@ module.exports = async (req, res) => {
       store.interviews.unshift(inv);
     }
 
-    if (interviewer && interviewer.role_group === 'INTERNAL') {
+    if (interviewer && (interviewer.role_group === 'INTERNAL' || interviewer.role_group === 'EXTERNAL')) {
       interviewer.perm_interviewer = 1;
     }
 
@@ -2463,6 +2464,13 @@ module.exports = async (req, res) => {
     const avgScore = Number(((qAvg * 0.6) + (compAvg * 0.4)).toFixed(1));
 
     if (inv) {
+      if (currentUser?.role_group === 'EXTERNAL') {
+        const isAssigned = inv.interviewer_user_id === currentUser.id || inv.co_interviewer_user_id === currentUser.id;
+        const isSelfCandidate = inv.candidate_profile_id === currentUser.linked_profile_id || inv.candidate_name === String(currentUser.name || '').replace(/\s+.*$/, '');
+        if (!isAssigned || isSelfCandidate) {
+          return send(403, { error: '본인에게 면접관으로 배정된 건만 평가서를 작성할 수 있습니다.' });
+        }
+      }
       inv.checklist_results = results;
       if (comp) {
         inv.competency_scores = {
@@ -2479,7 +2487,13 @@ module.exports = async (req, res) => {
 
       const evalAuthorId = currentUser?.id || inv.interviewer_user_id || 'u_master';
       const evalAuthorName = currentUser?.name || inv.interviewer_name || '조성현 전무';
-      const evalAuthorRole = currentUser?.role_group === 'MASTER' ? '총괄 면접관' : currentUser?.role_group === 'MANAGER' ? '소싱·기술 면접관' : '기술 면접관(PL)';
+      const evalAuthorRole = currentUser?.role_group === 'MASTER'
+        ? '총괄 면접관'
+        : currentUser?.role_group === 'MANAGER'
+          ? '소싱·기술 면접관'
+          : currentUser?.role_group === 'EXTERNAL'
+            ? '외부 실무 면접관'
+            : '기술 면접관(PL)';
       const nowTime = new Date().toISOString().slice(0, 16).replace('T', ' ');
       const existingEvals = Array.isArray(inv.interviewer_evaluations) ? inv.interviewer_evaluations.slice() : [];
       const evalIdx = existingEvals.findIndex(e => e.interviewer_id === evalAuthorId || e.interviewer_name === evalAuthorName);
@@ -2499,7 +2513,7 @@ module.exports = async (req, res) => {
       inv.interviewer_evaluations = existingEvals;
 
       const rawFinal = body.final_status || '평가 완료';
-      if (['최종선정', '선정', '보류', '불합격', '탈락'].includes(rawFinal)) {
+      if (currentUser?.role_group === 'MASTER' && ['최종선정', '선정', '보류', '불합격', '탈락'].includes(rawFinal)) {
         inv.status = '최종 결과';
         inv.final_result = (rawFinal === '최종선정' || rawFinal === '선정') ? '선정' : (rawFinal === '보류' ? '보류' : '불합격');
         if (body.final_decision_note !== undefined) inv.final_decision_note = body.final_decision_note;

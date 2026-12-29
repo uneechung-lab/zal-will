@@ -959,6 +959,17 @@ function isExternalOrGuestViewer() {
   return state.userId === 'guest_external' || !state.data?.currentUser || state.data.currentUser.role_group === 'EXTERNAL';
 }
 
+function isAssignedInterviewerFor(inv, user = state.data?.currentUser) {
+  if (!inv || !user) return false;
+  return inv.interviewer_user_id === user.id || inv.co_interviewer_user_id === user.id;
+}
+
+function isOwnCandidateInterview(inv, user = state.data?.currentUser) {
+  if (!inv || !user || user.role_group !== 'EXTERNAL') return false;
+  const shortName = String(user.name || '').replace(/\s+.*$/, '');
+  return (user.linked_profile_id && inv.candidate_profile_id === user.linked_profile_id) || inv.candidate_name === shortName;
+}
+
 function getRoleGnbNavConfig() {
   const isGuest = state.userId === 'guest_external' || !state.data?.currentUser;
   const roleGroup = isGuest ? 'GUEST' : (state.data?.currentUser?.role_group || 'MASTER');
@@ -4563,6 +4574,10 @@ function renderExternalDashboardTab() {
 
   const myKeywords = ['퇴직연금', '거래계 코어', '수신/신탁'];
 
+  // 4. 본인에게 실무 면접관으로 배정된 인터뷰 건 (외주 인력: 본인 배정 건 평가서 작성 가능, 민감정보 비공개)
+  const assignedEvalInterviews = (state.data?.interviews || [])
+    .filter(inv => isAssignedInterviewerFor(inv, currentUser) && !isOwnCandidateInterview(inv, currentUser));
+
   el.innerHTML = `
     <div class="exec-dashboard-wrap">
       <!-- 1. 상단 헤더 & CTA -->
@@ -4776,6 +4791,48 @@ function renderExternalDashboardTab() {
               `).join('')}
             </div>
           </section>
+
+          ${assignedEvalInterviews.length > 0 ? `
+            <!-- 본인 면접관 배정 건: 외주 인력도 본인 배정 건에 한해 면접 평가서 작성 가능 -->
+            <section class="exec-widget-card">
+              <div class="exec-widget-header">
+                <div class="exec-widget-title-row">
+                  <h3 class="exec-widget-title">배정된 실무 면접 평가</h3>
+                  <span class="zal-status-pill amber">본인 배정 ${assignedEvalInterviews.length}건</span>
+                </div>
+                <button type="button" class="exec-header-link-btn" onclick="switchTab('interviews')">전체 보기 ›</button>
+              </div>
+              <div class="ext-app-list">
+                ${assignedEvalInterviews.map(inv => {
+                  const stage = normalizeInterviewStage(inv);
+                  const myEvalDone = Array.isArray(inv.interviewer_evaluations) && inv.interviewer_evaluations.some(ev => ev.interviewer_id === currentUser?.id);
+                  const isDone = myEvalDone || stage === '평가 완료' || stage === '최종 결과';
+                  return `
+                    <div class="ext-app-row">
+                      <div class="ext-app-left">
+                        <div class="ext-app-top-line">
+                          <span class="zal-status-pill ${isDone ? 'green' : 'amber'}">${isDone ? '평가 완료' : '평가 대기'}</span>
+                          <strong class="ext-app-title">${inv.candidate_name} (${inv.tech_grade}) · ${inv.position_name || '기술 검증'}</strong>
+                        </div>
+                        <div class="ext-app-sub">
+                          <span>${inv.project_name || '금융 IT 프로젝트'}</span>
+                          <span class="ext-app-sep">·</span>
+                          <span class="ext-app-date">${svgIcon('calendar', 12)} ${inv.interview_date || '일정 확인'} (단가·컨펌 비공개)</span>
+                        </div>
+                      </div>
+                      <div class="ext-app-action" style="display:flex; gap:6px; align-items:center;">
+                        ${isDone ? `
+                          <button type="button" class="exec-action-btn mgr-schedule-btn" onclick="openInterviewResultViewModal('${inv.id}')">내 평가 보기</button>
+                        ` : `
+                          <button type="button" class="ext-accept-btn" style="min-width:112px;" onclick="openEvaluateChecklistModal('${inv.id}')">면접 평가 작성</button>
+                        `}
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </section>
+          ` : ''}
         </div>
 
         <!-- RIGHT 35% COLUMN: 내 프로필 요약 & 맞춤 오픈 프로젝트 -->
@@ -10436,8 +10493,11 @@ function renderInterviewVerticalCard(inv, idx, permissions, currentUser) {
 
   const canViewSensitive = Boolean(permissions?.can_view_sensitive_info);
   const isInternalRole = currentUser?.role_group === 'INTERNAL';
-  const hideSensitive = isInternalRole || !canViewSensitive;
+  const isExternalRole = currentUser?.role_group === 'EXTERNAL';
+  const hideSensitive = isInternalRole || isExternalRole || !canViewSensitive;
   const canConfirmFinal = currentUser?.role_group === 'MASTER';
+  const isOwnCandCard = isOwnCandidateInterview(inv, currentUser);
+  const isAssignedExtInterviewer = isExternalRole && isAssignedInterviewerFor(inv, currentUser) && !isOwnCandCard;
 
   const skills = Array.isArray(inv.skills) && inv.skills.length > 0 ? inv.skills : ['Java', 'Oracle'];
   const visibleSkills = skills.slice(0, 3);
@@ -10494,7 +10554,36 @@ function renderInterviewVerticalCard(inv, idx, permissions, currentUser) {
     </button>
   `;
 
-  if (stage === '서류 검토') {
+  if (isOwnCandCard) {
+    secondaryActionHtml = '';
+    primaryActionHtml = `
+      <button type="button" class="btn btn-primary btn-sm inv-card-btn-main" onclick="openExternalInterviewScheduleModal('${escAttr(projectTitle)}', '${escAttr(inv.interview_date || '일정 확인 중')}', '${escAttr(positionTitle)}')">
+        면접 일정 확인
+      </button>
+    `;
+  } else if (isAssignedExtInterviewer) {
+    const myExtEvalDone = Array.isArray(inv.interviewer_evaluations) && inv.interviewer_evaluations.some(ev => ev.interviewer_id === currentUser?.id);
+    if (stage === '평가 대기' || stage === '인터뷰 진행') {
+      primaryActionHtml = `
+        <button type="button" class="btn btn-primary btn-sm inv-card-btn-main" onclick="openEvaluateChecklistModal('${inv.id}')">
+          면접 평가 작성
+        </button>
+      `;
+    } else if (myExtEvalDone || stage === '평가 완료' || stage === '최종 결과') {
+      primaryActionHtml = `
+        <button type="button" class="btn btn-primary btn-sm inv-card-btn-main" onclick="openInterviewResultViewModal('${inv.id}')">
+          내 평가 보기
+        </button>
+      `;
+    } else {
+      primaryActionHtml = `
+        <button type="button" class="btn btn-outline btn-sm inv-card-btn-main" onclick="openCandidateResumeModal('${inv.id}')">
+          후보자 이력서 보기
+        </button>
+      `;
+      secondaryActionHtml = '';
+    }
+  } else if (stage === '서류 검토') {
     primaryActionHtml = `
       <button type="button" class="btn btn-primary btn-sm inv-card-btn-main" onclick="openDocumentReviewModal('${inv.id}')">
         검토하기
@@ -10582,25 +10671,27 @@ function renderInterviewVerticalCard(inv, idx, permissions, currentUser) {
           </span>
         </div>
         <div class="inv-vcard-top-right" onclick="event.stopPropagation();">
-          <button
-            type="button"
-            class="inv-compare-check-btn ${isCompared ? 'active' : ''}"
-            onclick="toggleInterviewCompareSelection('${inv.id}', event)"
-            title="후보자 핵심 정보 비교에 추가"
-          >
-            ${isCompared ? '✓ 비교중' : '+ 비교'}
-          </button>
-          <button
-            type="button"
-            class="inv-fav-btn ${inv.favorite ? 'active' : ''}"
-            onclick="toggleInterviewFavorite('${inv.id}', event)"
-            title="${inv.favorite ? '즐겨찾기 해제' : '즐겨찾기 추가'}"
-            aria-label="즐겨찾기"
-          >
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="${inv.favorite ? '#0f172a' : 'none'}" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
-            </svg>
-          </button>
+          ${isOwnCandCard ? `<span class="zal-status-pill blue" style="font-size:11px; padding:2px 8px;">본인 지원</span>` : isAssignedExtInterviewer ? `<span class="zal-status-pill amber" style="font-size:11px; padding:2px 8px;">면접관 배정</span>` : `
+            <button
+              type="button"
+              class="inv-compare-check-btn ${isCompared ? 'active' : ''}"
+              onclick="toggleInterviewCompareSelection('${inv.id}', event)"
+              title="후보자 핵심 정보 비교에 추가"
+            >
+              ${isCompared ? '✓ 비교중' : '+ 비교'}
+            </button>
+            <button
+              type="button"
+              class="inv-fav-btn ${inv.favorite ? 'active' : ''}"
+              onclick="toggleInterviewFavorite('${inv.id}', event)"
+              title="${inv.favorite ? '즐겨찾기 해제' : '즐겨찾기 추가'}"
+              aria-label="즐겨찾기"
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="${inv.favorite ? '#0f172a' : 'none'}" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+              </svg>
+            </button>
+          `}
         </div>
       </div>
 
@@ -11062,7 +11153,7 @@ function renderProjectDetailView(el, prj, postings, interviews, templates, permi
               </button>
             ` : ''}
           </div>
-          ${permissions.can_evaluate_interviews || permissions.can_schedule_interviews ? `
+          ${!isExternalOrGuestViewer() && (permissions.can_evaluate_interviews || permissions.can_schedule_interviews) ? `
             <button class="btn btn-outline btn-sm" style="display:inline-flex; align-items:center; gap:5px;" onclick="openQuestionTemplatesModal('${prj.id}')">${svgIcon('file', 14)} 직무별 필수 질문 리스트(${prjTemplatesCount}종)</button>
           ` : ''}
         </div>
@@ -14247,10 +14338,10 @@ function getRoleScopedInterviews() {
   }
   if (currentUser.role_group === 'INTERNAL') {
     // 내부 면접관: 본인이 면접관으로 지정된 후보자만 기본 노출
-    return interviews.filter(i => i.interviewer_user_id === currentUser.id);
+    return interviews.filter(i => isAssignedInterviewerFor(i, currentUser));
   }
-  // 외부 방문자/프리랜서: 본인 지원 내역만 노출
-  return interviews.filter(i => i.candidate_profile_id === currentUser.linked_profile_id || i.candidate_name === currentUser.name.replace(/\s+.*$/, ''));
+  // 외주 인력(프리랜서): 본인 지원 내역 + 본인에게 실무 면접관으로 배정된 건 노출
+  return interviews.filter(i => isOwnCandidateInterview(i, currentUser) || isAssignedInterviewerFor(i, currentUser));
 }
 
 function getFilteredInterviews(baseList) {
@@ -14458,7 +14549,8 @@ function renderInterviewsTab() {
 
   const canViewSensitive = Boolean(permissions?.can_view_sensitive_info);
   const isInternalRole = currentUser?.role_group === 'INTERNAL';
-  const hideSensitive = isInternalRole || !canViewSensitive;
+  const isExternalRole = currentUser?.role_group === 'EXTERNAL';
+  const hideSensitive = isInternalRole || isExternalRole || !canViewSensitive;
   const canConfirmFinal = currentUser?.role_group === 'MASTER';
 
   const countStage = (targetStage) => scopedInterviews.filter(i => normalizeInterviewStage(i) === targetStage).length;
@@ -14494,7 +14586,9 @@ function renderInterviewsTab() {
     ? { label: '임원/부서장(Master) · 전체 열람 및 최종 선정 권한', cls: 'master' }
     : currentUser?.role_group === 'MANAGER'
       ? { label: '인력/제안 관리자 · 일정·면접관 및 평가 관리 권한', cls: 'manager' }
-      : { label: `내부 면접관 (${currentUser?.name || ''}) · 본인 배정 후보자 전용 (민감정보 보호)`, cls: 'interviewer' };
+      : currentUser?.role_group === 'EXTERNAL'
+        ? { label: `외주 인력 (${currentUser?.name || ''}) · 본인 지원 현황 및 배정 면접관 평가 전용 (민감정보 보호)`, cls: 'interviewer' }
+        : { label: `내부 면접관 (${currentUser?.name || ''}) · 본인 배정 후보자 전용 (민감정보 보호)`, cls: 'interviewer' };
 
   // 활성 상세 필터 칩 렌더링
   const activeFilterChips = [];
@@ -14639,7 +14733,7 @@ function renderInterviewsTab() {
         </button>
       ` : ''}
 
-      ${permissions.can_evaluate_interviews || permissions.can_schedule_interviews ? `
+      ${!isExternalOrGuestViewer() && (permissions.can_evaluate_interviews || permissions.can_schedule_interviews) ? `
         <button
           type="button"
           class="btn btn-primary"
@@ -14677,8 +14771,8 @@ function openDocumentReviewModal(interviewId) {
   if (!inv) return;
   const prj = projects.find(p => p.id === inv.project_id);
   const post = postings.find(p => p.id === inv.posting_id);
-  const internalInterviewers = users.filter(u => u.role_group !== 'EXTERNAL');
-  const hideSensitive = currentUser?.role_group === 'INTERNAL' || !permissions?.can_view_sensitive_info;
+  const eligibleInterviewers = users.filter(u => u.name.replace(/\s+.*$/, '') !== inv.candidate_name);
+  const hideSensitive = currentUser?.role_group === 'INTERNAL' || currentUser?.role_group === 'EXTERNAL' || !permissions?.can_view_sensitive_info;
 
   openModal(`지원자 서류 검토 및 인터뷰 대상 선정 — ${inv.candidate_name} (${inv.tech_grade})`, `
     <form onsubmit="submitDocumentReview(event, '${inv.id}')">
@@ -14733,7 +14827,7 @@ function openDocumentReviewModal(interviewId) {
           <div class="form-field">
             <label>담당 면접관 배정</label>
             <select class="select" name="interviewer_user_id">
-              ${internalInterviewers.map(u => `<option value="${u.id}" ${inv.interviewer_user_id === u.id ? 'selected' : ''}>${u.name} (${u.title})</option>`).join('')}
+              ${eligibleInterviewers.map(u => `<option value="${u.id}" ${inv.interviewer_user_id === u.id ? 'selected' : ''}>${u.name} (${u.title})</option>`).join('')}
             </select>
           </div>
           <div class="form-field">
@@ -14789,7 +14883,7 @@ function openScheduleInterviewModal(interviewId) {
   const { interviews, users, templates } = state.data;
   const inv = interviews.find(i => i.id === interviewId);
   if (!inv) return;
-  const internalInterviewers = users.filter(u => u.role_group !== 'EXTERNAL');
+  const eligibleInterviewers = users.filter(u => u.name.replace(/\s+.*$/, '') !== inv.candidate_name);
   const curStage = normalizeInterviewStage(inv);
 
   openModal(`일정·면접관 관리 — ${inv.candidate_name} (${inv.tech_grade})`, `
@@ -14808,9 +14902,9 @@ function openScheduleInterviewModal(interviewId) {
           </select>
         </div>
         <div class="form-field">
-          <label>내부 면접관 지정 (지정 시 후보자 열람·평가 권한 자동 부여)</label>
+          <label>면접관 지정 (내·외부 실무 면접관 · 본인 배정 건 평가 권한 자동 부여)</label>
           <select class="select" name="interviewer_user_id">
-            ${internalInterviewers.map(u => `<option value="${u.id}" ${inv.interviewer_user_id === u.id ? 'selected' : ''}>${u.name} (${u.title})</option>`).join('')}
+            ${eligibleInterviewers.map(u => `<option value="${u.id}" ${inv.interviewer_user_id === u.id ? 'selected' : ''}>${u.name} (${u.title})</option>`).join('')}
           </select>
         </div>
         <div class="form-field">
@@ -14869,8 +14963,13 @@ function openInterviewResultViewModal(interviewId) {
 
   const canViewSensitive = Boolean(permissions?.can_view_sensitive_info);
   const isInternalRole = currentUser?.role_group === 'INTERNAL';
-  const hideSensitive = isInternalRole || !canViewSensitive;
-  const canEdit = Boolean(permissions?.can_evaluate_interviews || (currentUser && inv.interviewer_user_id === currentUser.id));
+  const isExternalRole = currentUser?.role_group === 'EXTERNAL';
+  const hideSensitive = isInternalRole || isExternalRole || !canViewSensitive;
+  const canEdit = Boolean(
+    isExternalRole
+      ? (isAssignedInterviewerFor(inv, currentUser) && !isOwnCandidateInterview(inv, currentUser))
+      : (permissions?.can_evaluate_interviews || isAssignedInterviewerFor(inv, currentUser))
+  );
   const canConfirmFinal = currentUser?.role_group === 'MASTER';
 
   const comp = inv.competency_scores || {
@@ -15115,6 +15214,10 @@ function openEvaluateChecklistModal(interviewId, fromViewModal = false) {
   const { interviews, templates, projects, postings, currentUser } = state.data;
   const inv = interviews.find(i => i.id === interviewId);
   if (!inv) return;
+  if (currentUser?.role_group === 'EXTERNAL' && (!isAssignedInterviewerFor(inv, currentUser) || isOwnCandidateInterview(inv, currentUser))) {
+    showToast('본인에게 면접관으로 배정된 건만 평가서를 작성할 수 있습니다.');
+    return;
+  }
   const tpl = templates.find(t => t.id === inv.template_id) || templates[0];
   const prj = (projects || []).find(p => p.id === inv.project_id);
   const post = (postings || []).find(p => p.id === inv.posting_id);
@@ -16189,8 +16292,8 @@ function renderPermissionsTab() {
                       `<label class="switch-label"><input type="checkbox" ${u.perm_pm_pl ? 'checked' : ''} ${disabled ? 'disabled' : ''} onchange="toggleUserPerm('${u.id}', 'perm_pm_pl', this.checked)" /> ${u.perm_pm_pl ? 'ON' : 'OFF'}</label>`}
                   </td>
                   <td>
-                    ${isMaster || u.role_group === 'MANAGER' ? `<span class="perm-chip allowed">전체 허용</span>` : isExternal ? `<span class="perm-chip denied">불가</span>` :
-                      `<label class="switch-label"><input type="checkbox" ${u.perm_interviewer ? 'checked' : ''} ${disabled ? 'disabled' : ''} onchange="toggleUserPerm('${u.id}', 'perm_interviewer', this.checked)" /> ${u.perm_interviewer ? 'ON' : 'OFF'}</label>`}
+                    ${isMaster || u.role_group === 'MANAGER' ? `<span class="perm-chip allowed">전체 허용</span>` :
+                      `<label class="switch-label"><input type="checkbox" ${u.perm_interviewer ? 'checked' : ''} ${!permissions.can_manage_permissions ? 'disabled' : ''} onchange="toggleUserPerm('${u.id}', 'perm_interviewer', this.checked)" /> ${u.perm_interviewer ? 'ON' : 'OFF'}</label>`}
                   </td>
                   <td>
                     ${isMaster ? `<span class="perm-chip allowed">전체 허용</span>` : u.role_group === 'MANAGER' ?
@@ -16221,7 +16324,7 @@ function renderPermissionsTab() {
             <tr><td>본인 프로필·가용일 수정</td><td><span class="perm-chip allowed">전체 허용</span></td><td><span class="perm-chip allowed">전체 허용</span></td><td><span class="perm-chip own-only">본인 한정</span></td><td><span class="perm-chip own-only">본인 한정</span></td></tr>
             <tr><td>프로젝트·TO·제안서 추출</td><td><span class="perm-chip allowed">전체 허용</span></td><td><span class="perm-chip allowed">전체 허용</span></td><td><span class="perm-chip selective">선별(PM/PL)</span></td><td><span class="perm-chip denied">불가</span></td></tr>
             <tr><td>구인 공고·타겟 소싱 발송</td><td><span class="perm-chip allowed">전체 허용</span></td><td><span class="perm-chip allowed">전체 허용</span></td><td><span class="perm-chip denied">불가</span></td><td><span class="perm-chip denied">불가</span></td></tr>
-            <tr><td>필수질문 면접 평가 작성</td><td><span class="perm-chip allowed">전체 허용</span></td><td><span class="perm-chip allowed">전체 허용</span></td><td><span class="perm-chip selective">선별(면접관)</span></td><td><span class="perm-chip denied">불가</span></td></tr>
+            <tr><td>필수질문 면접 평가 작성</td><td><span class="perm-chip allowed">전체 허용</span></td><td><span class="perm-chip allowed">전체 허용</span></td><td><span class="perm-chip selective">본인 배정 건</span></td><td><span class="perm-chip selective">본인 배정 건</span></td></tr>
             <tr><td>내부 별점·단가 민감정보</td><td><span class="perm-chip allowed">전체 허용</span></td><td><span class="perm-chip selective">선별 부여</span></td><td><span class="perm-chip denied">불가</span></td><td><span class="perm-chip denied">불가</span></td></tr>
           </tbody>
         </table>
