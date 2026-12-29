@@ -76,13 +76,14 @@ const state = {
     confirmedInterviewIds: {}
   },
   internalDashboard: {
-    interviewFilter: 'ALL',
+    interviewFilter: '평가 완료',
     referredSlotIds: {},
     evalOverrides: {},
     renewalIntentSent: {}
   },
   externalDashboard: {
-    availabilityMode: 'ROLLOFF', // 'ROLLOFF' | 'IMMEDIATE'
+    availabilityMode: 'ROLLOFF', // 'ROLLOFF' | 'IMMEDIATE' | 'UNAVAILABLE'
+    availableDate: '2026-11-20',
     offerStatus: {},             // { [offerId]: 'ACCEPTED' | 'DECLINED' }
     appliedProjectIds: {}        // { [openId]: true }
   }
@@ -3654,15 +3655,15 @@ function renderInternalDashboardTab() {
   const doneEvalCount = myInterviews.filter(i => i.stage === '평가 완료').length;
   const activeScheduleCount = pendingEvalCount + upcomingOnlyCount;
 
-  const activeFilter = intState.interviewFilter || 'ALL';
+  const activeFilter = intState.interviewFilter || '평가 완료';
   const filteredMyInterviews = myInterviews.filter(item => {
     if (activeFilter === 'ALL') return true;
     return item.stage === activeFilter;
   });
 
-  // 2. 좌측 중단: 배정된 면접관 일정
+  // 2. 좌측 중단: 배정된 면접관 일정 (앞으로 처리해야 할 면접 예정 · 평가 대기 To-Do 전용)
   const assignedScheduleItems = myInterviews
-    .filter(item => item.stage === '평가 대기' || item.stage === '면접 예정' || Boolean(intState.evalOverrides?.[item.id]))
+    .filter(item => item.stage === '평가 대기' || item.stage === '면접 예정')
     .slice()
     .sort((a, b) => String(a.inv.interview_date || '9999').localeCompare(String(b.inv.interview_date || '9999')));
 
@@ -3991,7 +3992,7 @@ function renderInternalDashboardTab() {
           </section>
 
           ${hasAssignedInterviews ? `
-            <!-- 중단 카드: 배정된 면접관 일정 (배정된 면접이 있을 때만 노출) -->
+            <!-- 중단 카드: 배정된 면접관 일정 (앞으로 처리할 면접 예정 · 평가 대기 전용) -->
             <section class="exec-widget-card">
               <div class="exec-widget-header">
                 <div class="exec-widget-title-row">
@@ -4004,10 +4005,9 @@ function renderInternalDashboardTab() {
               </div>
 
               <div class="int-schedule-list">
-                ${assignedScheduleItems.map(item => {
+                ${assignedScheduleItems.length > 0 ? assignedScheduleItems.map(item => {
                   const inv = item.inv;
                   const isPending = item.stage === '평가 대기';
-                  const isDone = item.stage === '평가 완료';
                   return `
                     <div class="int-schedule-row ${isPending ? 'is-urgent' : ''}" onclick="openCandidateResumeModal('${inv.id}')">
                       <div class="int-schedule-time">
@@ -4018,7 +4018,7 @@ function renderInternalDashboardTab() {
                         <div class="int-schedule-top-line">
                           <strong>${inv.candidate_name}</strong>
                           <span class="int-schedule-meta">${inv.position_name || (inv.domains || []).join('/')} · ${inv.tech_grade}</span>
-                          <span class="exec-int-status-pill ${isPending ? 'red' : isDone ? 'green' : 'blue'}">${item.stage}</span>
+                          <span class="exec-int-status-pill ${isPending ? 'red' : 'blue'}">${item.stage}</span>
                         </div>
                         <div class="int-schedule-sub">${inv.project_name || '금융 차세대 프로젝트'}</div>
                       </div>
@@ -4030,15 +4030,13 @@ function renderInternalDashboardTab() {
                           <button type="button" class="exec-action-btn mgr-nudge-btn" onclick="openInternalEvalModal('${inv.id}')">
                             평가서 작성
                           </button>
-                        ` : isDone ? `
-                          <button type="button" class="exec-action-btn green" onclick="openInternalMyEvalViewModal('${inv.id}')">
-                            내 평가 보기
-                          </button>
                         ` : ''}
                       </div>
                     </div>
                   `;
-                }).join('')}
+                }).join('') : `
+                  <div class="mgr-empty-state">진행 예정이거나 작성 대기 중인 면접 일정이 모두 완료되었습니다.</div>
+                `}
               </div>
             </section>
 
@@ -4229,18 +4227,78 @@ function renderInternalDashboardTab() {
   `;
 }
 
-function toggleExternalAvailabilityMode() {
+function openExternalAvailabilityModal() {
+  const extState = state.externalDashboard || { availabilityMode: 'ROLLOFF', availableDate: '2026-11-20' };
+  const mode = extState.availabilityMode || 'ROLLOFF';
+  const availDate = extState.availableDate || '2026-11-20';
+
+  openModal('나의 가용 상태 및 투입 가능일 설정', `
+    <form onsubmit="submitExternalAvailabilityForm(event)">
+      <div style="display:flex; flex-direction:column; gap:16px;">
+        <div class="ext-avail-radio-group">
+          <label class="ext-avail-radio-card ${mode === 'ROLLOFF' ? 'active' : ''}" onclick="highlightExternalAvailRadio(this)">
+            <input type="radio" name="availability_mode" value="ROLLOFF" ${mode === 'ROLLOFF' ? 'checked' : ''} />
+            <div>
+              <strong>수행 중 (철수 예정)</strong>
+              <span>현재 프로젝트 수행 중이며 철수 예정일 이후 차기 프로젝트 투입이 가능합니다.</span>
+            </div>
+          </label>
+          <label class="ext-avail-radio-card ${mode === 'IMMEDIATE' ? 'active' : ''}" onclick="highlightExternalAvailRadio(this)">
+            <input type="radio" name="availability_mode" value="IMMEDIATE" ${mode === 'IMMEDIATE' ? 'checked' : ''} />
+            <div>
+              <strong>즉시 투입 가능</strong>
+              <span>현재 프로젝트가 종료되어 신규 프로젝트에 즉시 착수할 수 있습니다.</span>
+            </div>
+          </label>
+          <label class="ext-avail-radio-card ${mode === 'UNAVAILABLE' ? 'active' : ''}" onclick="highlightExternalAvailRadio(this)">
+            <input type="radio" name="availability_mode" value="UNAVAILABLE" ${mode === 'UNAVAILABLE' ? 'checked' : ''} />
+            <div>
+              <strong>투입 불가 (타사 수행 · 휴식)</strong>
+              <span>당분간 신규 매칭 제안을 일시 중지하고, 설정한 투입 가능일 이후 다시 제안을 받습니다.</span>
+            </div>
+          </label>
+        </div>
+
+        <div class="form-field">
+          <label style="font-weight:700; color:#0f172a; margin-bottom:6px; display:block;">철수 예정일 / 투입 가능일</label>
+          <input type="date" class="input" name="available_date" value="${availDate}" required style="max-width:240px;" />
+          <div style="font-size:12px; color:#64748b; margin-top:5px;">
+            ※ 설정한 날짜를 기준으로 매칭 담당자에게 가용 D-day 및 투입 가능 일정이 자동 공유됩니다.
+          </div>
+        </div>
+
+        <div style="display:flex; justify-content:flex-end; gap:8px; padding-top:10px; border-top:1px solid #f1f5f9;">
+          <button type="button" class="btn btn-outline" onclick="closeModal()">취소</button>
+          <button type="submit" class="btn btn-primary">가용 상태 저장</button>
+        </div>
+      </div>
+    </form>
+  `);
+}
+
+function highlightExternalAvailRadio(labelEl) {
+  document.querySelectorAll('.ext-avail-radio-card').forEach(el => el.classList.remove('active'));
+  if (labelEl) labelEl.classList.add('active');
+}
+
+function submitExternalAvailabilityForm(e) {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const nextMode = String(fd.get('availability_mode') || 'ROLLOFF');
+  const nextDate = String(fd.get('available_date') || '2026-11-20');
   if (!state.externalDashboard) {
-    state.externalDashboard = { availabilityMode: 'ROLLOFF', offerStatus: {}, appliedProjectIds: {} };
+    state.externalDashboard = { availabilityMode: 'ROLLOFF', availableDate: '2026-11-20', offerStatus: {}, appliedProjectIds: {} };
   }
-  const next = state.externalDashboard.availabilityMode === 'IMMEDIATE' ? 'ROLLOFF' : 'IMMEDIATE';
-  state.externalDashboard.availabilityMode = next;
+  state.externalDashboard.availabilityMode = nextMode;
+  state.externalDashboard.availableDate = nextDate;
+  closeModal();
   renderDashboardTab();
-  showToast(
-    next === 'IMMEDIATE'
-      ? "✅ 가용 상태가 '즉시 투입 가능'으로 전환되었습니다."
-      : "✅ 가용 상태가 '철수 예정 D-4'로 전환되었습니다."
-  );
+  const labelMap = {
+    ROLLOFF: `철수 예정 (${nextDate.replace(/-/g, '.')})`,
+    IMMEDIATE: '즉시 투입 가능',
+    UNAVAILABLE: `투입 불가 (${nextDate.replace(/-/g, '.')} 이후 가능)`
+  };
+  showToast(`✅ 나의 가용 상태가 '${labelMap[nextMode] || nextMode}'(으)로 업데이트되었습니다.`);
 }
 
 function handleExternalOfferAction(offerId, decision) {
@@ -4297,12 +4355,26 @@ function renderExternalDashboardTab() {
   const { currentUser } = state.data || {};
   const allProfiles = state.data.dashboardProfiles || state.data.profiles || [];
   const el = document.getElementById('tab-dashboard');
-  const extState = state.externalDashboard || { availabilityMode: 'ROLLOFF', offerStatus: {}, appliedProjectIds: {} };
+  const extState = state.externalDashboard || { availabilityMode: 'ROLLOFF', availableDate: '2026-11-20', offerStatus: {}, appliedProjectIds: {} };
 
   const myProfileId = currentUser?.linked_profile_id || 'p_5';
   const myProfile = allProfiles.find(p => p.id === myProfileId) || {};
   const greetingName = currentUser?.name || '양동근 과장';
-  const isImmediate = extState.availabilityMode === 'IMMEDIATE';
+  const availMode = extState.availabilityMode || 'ROLLOFF';
+  const availDateStr = extState.availableDate || '2026-11-20';
+  const availDateDot = availDateStr.replace(/-/g, '.');
+  const availDateShort = availDateDot.slice(5);
+  const baseDateMs = new Date('2026-11-16T00:00:00').getTime();
+  const targetDateMs = new Date(`${availDateStr}T00:00:00`).getTime();
+  const rollOffDiffDays = Math.max(0, Math.round((targetDateMs - baseDateMs) / (1000 * 60 * 60 * 24)));
+  const isImmediate = availMode === 'IMMEDIATE';
+  const isUnavailable = availMode === 'UNAVAILABLE';
+  const availToggleCls = isImmediate ? 'is-immediate' : isUnavailable ? 'is-unavailable' : 'is-rolloff';
+  const availStatusLabel = isImmediate
+    ? '즉시 투입 가능'
+    : isUnavailable
+      ? `투입 불가 (~${availDateShort})`
+      : `철수 예정 D-${rollOffDiffDays}`;
 
   // 1. 나에게 온 매칭 제안 (2건)
   const matchingOffers = [
@@ -4393,9 +4465,11 @@ function renderExternalDashboardTab() {
                 ? (pendingOfferCount > 0
                     ? `즉시 투입 가능 상태예요! 도착한 차기 프로젝트 매칭 제안 ${pendingOfferCount}건을 확인해 보세요.`
                     : '즉시 투입 가능 상태예요! 맞춤 오픈 프로젝트에서 차기 프로젝트를 탐색해 보세요.')
-                : (pendingOfferCount > 0
-                    ? `철수까지 D-4! 도착한 차기 프로젝트 매칭 제안 ${pendingOfferCount}건을 확인해 보세요.`
-                    : '철수까지 D-4! 도착한 매칭 제안에 모두 응답하셨어요.')
+                : isUnavailable
+                  ? `현재 투입 불가 상태예요. ${availDateDot} 이후 투입 가능 일정으로 등록되어 있습니다.`
+                  : (pendingOfferCount > 0
+                      ? `철수까지 D-${rollOffDiffDays}! 도착한 차기 프로젝트 매칭 제안 ${pendingOfferCount}건을 확인해 보세요.`
+                      : `철수까지 D-${rollOffDiffDays}! 도착한 매칭 제안에 모두 응답하셨어요.`)
               }
             </p>
           </div>
@@ -4403,13 +4477,13 @@ function renderExternalDashboardTab() {
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
           <button
             type="button"
-            class="ext-avail-toggle-btn ${isImmediate ? 'is-immediate' : 'is-rolloff'}"
-            onclick="toggleExternalAvailabilityMode()"
-            title="클릭하여 나의 가용 상태 전환 (철수 예정 D-4 ↔ 즉시 투입 가능)"
+            class="ext-avail-toggle-btn ${availToggleCls}"
+            onclick="openExternalAvailabilityModal()"
+            title="클릭하여 나의 가용 상태 및 투입 가능일 설정"
           >
             <span class="ext-avail-dot"></span>
-            <span class="ext-avail-label">${isImmediate ? '즉시 투입 가능' : '철수 예정 D-4'}</span>
-            <span class="ext-avail-switch-hint">전환 ⇄</span>
+            <span class="ext-avail-label">${availStatusLabel}</span>
+            <span class="ext-avail-switch-hint">상태·일정 설정</span>
           </button>
           <button type="button" class="btn btn-primary" style="min-width:176px; height:42px; padding:0 16px; font-size:14.5px; font-weight:700; box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; gap:6px;" onclick="openEditProfileModal('${myProfileId}')">
             ${svgIcon('edit', 15)} 이력서·희망조건 수정
@@ -4420,22 +4494,24 @@ function renderExternalDashboardTab() {
       <!-- 2. 상단 요약 카드 (4열 그리드, 기존 KPI 카드 컴포넌트 재사용) -->
       <section class="exec-kpi-grid">
         <!-- KPI 1: 나의 가용 상태 -->
-        <article class="exec-kpi-card" onclick="toggleExternalAvailabilityMode()" title="클릭 시 가용 상태 전환">
+        <article class="exec-kpi-card" onclick="openExternalAvailabilityModal()" title="클릭 시 가용 상태 및 투입 가능일 설정">
           <div class="exec-kpi-top">
             <div class="exec-kpi-label-group">
               <span class="exec-kpi-label">나의 가용 상태</span>
-              <span class="exec-kpi-basis-tag">클릭하여 전환</span>
+              <span class="exec-kpi-basis-tag">상태·일정 설정</span>
             </div>
             <span class="exec-kpi-icon">${svgIcon('clock', 26)}</span>
           </div>
           <div class="exec-kpi-value-row">
             ${isImmediate
               ? `<span class="int-kpi-active-badge">● 즉시 투입 가능</span>`
-              : `<span class="ext-kpi-rolloff-badge">● 철수 D-4</span>`
+              : isUnavailable
+                ? `<span class="ext-kpi-unavail-badge">● 투입 불가</span>`
+                : `<span class="ext-kpi-rolloff-badge">● 철수 D-${rollOffDiffDays}</span>`
             }
           </div>
           <div class="exec-kpi-foot">
-            <span>${isImmediate ? '신규 프로젝트 즉시 착수 가능' : '11.20 이후 즉시 투입 가능'}</span>
+            <span>${isImmediate ? '신규 프로젝트 즉시 착수 가능' : isUnavailable ? `${availDateDot} 이후 투입 가능` : `${availDateShort} 이후 즉시 투입 가능`}</span>
           </div>
         </article>
 
@@ -4618,11 +4694,11 @@ function renderExternalDashboardTab() {
               <div class="ext-profile-info-grid">
                 <div class="ext-info-cell">
                   <span>현재 가용 상태</span>
-                  <strong style="color:${isImmediate ? '#059669' : '#c2410c'};">${isImmediate ? '즉시 투입 가능' : '철수 예정 D-4'}</strong>
+                  <strong style="color:${isImmediate ? '#059669' : isUnavailable ? '#64748b' : '#c2410c'};">${availStatusLabel}</strong>
                 </div>
                 <div class="ext-info-cell">
-                  <span>수행 종료 예정일</span>
-                  <strong>2026.11.20</strong>
+                  <span>${isImmediate ? '투입 가능일' : '종료/투입 가능일'}</span>
+                  <strong>${availDateDot}</strong>
                 </div>
               </div>
 
@@ -10066,7 +10142,7 @@ function renderInterviewVerticalCard(inv, idx, permissions, currentUser) {
   const canViewSensitive = Boolean(permissions?.can_view_sensitive_info);
   const isInternalRole = currentUser?.role_group === 'INTERNAL';
   const hideSensitive = isInternalRole || !canViewSensitive;
-  const canConfirmFinal = currentUser?.role_group === 'MASTER' || currentUser?.role_group === 'MANAGER';
+  const canConfirmFinal = currentUser?.role_group === 'MASTER';
 
   const skills = Array.isArray(inv.skills) && inv.skills.length > 0 ? inv.skills : ['Java', 'Oracle'];
   const visibleSkills = skills.slice(0, 3);
@@ -13956,7 +14032,7 @@ function renderInterviewsTab() {
   const canViewSensitive = Boolean(permissions?.can_view_sensitive_info);
   const isInternalRole = currentUser?.role_group === 'INTERNAL';
   const hideSensitive = isInternalRole || !canViewSensitive;
-  const canConfirmFinal = currentUser?.role_group === 'MASTER' || currentUser?.role_group === 'MANAGER';
+  const canConfirmFinal = currentUser?.role_group === 'MASTER';
 
   const countStage = (targetStage) => scopedInterviews.filter(i => normalizeInterviewStage(i) === targetStage).length;
 
@@ -14368,7 +14444,7 @@ function openInterviewResultViewModal(interviewId) {
   const isInternalRole = currentUser?.role_group === 'INTERNAL';
   const hideSensitive = isInternalRole || !canViewSensitive;
   const canEdit = Boolean(permissions?.can_evaluate_interviews || (currentUser && inv.interviewer_user_id === currentUser.id));
-  const canConfirmFinal = currentUser?.role_group === 'MASTER' || currentUser?.role_group === 'MANAGER';
+  const canConfirmFinal = currentUser?.role_group === 'MASTER';
 
   const comp = inv.competency_scores || {
     technical: scoreVal > 0 ? scoreVal : 4.5,
@@ -14574,6 +14650,14 @@ function openInterviewResultViewModal(interviewId) {
             <button type="button" class="btn btn-primary btn-sm" style="display:inline-flex; align-items:center; gap:5px;" onclick="openFinalDecisionModal('${inv.id}', true)">
               ${svgIcon('check', 13)} ${stage === '최종 결과' ? '최종 결과 변경' : '최종 결과 확정 (선정/보류/불합격)'}
             </button>
+          ` : (currentUser?.role_group === 'MANAGER' && stage === '평가 완료') ? `
+            ${Boolean(state.managerDashboard?.confirmedInterviewIds?.[inv.id]) ? `
+              <span class="int-intent-done-badge" style="height:32px; font-size:12px;">✓ 임원 컨펌 요청됨</span>
+            ` : `
+              <button type="button" class="btn btn-primary btn-sm" style="display:inline-flex; align-items:center; gap:5px; background:#3b66c4; border-color:#3b66c4;" onclick="handleMgrRequestExecConfirm('${inv.id}', '${escAttr(inv.candidate_name)}'); openInterviewResultViewModal('${inv.id}');">
+                ${svgIcon('send', 13)} 임원 컨펌 요청
+              </button>
+            `}
           ` : ''}
         </div>
       </div>
@@ -14617,7 +14701,7 @@ function openEvaluateChecklistModal(interviewId, fromViewModal = false) {
     communication: 4.5,
     communication_note: '현업 및 동료 개발자와의 기술 소통이 명확하고 협업 태도가 원만함'
   };
-  const canConfirmFinal = currentUser?.role_group === 'MASTER' || currentUser?.role_group === 'MANAGER';
+  const canConfirmFinal = currentUser?.role_group === 'MASTER';
 
   openModal(`${isEditingExisting ? '면접 평가 수정' : '면접 평가 작성'} — ${inv.candidate_name} (${inv.tech_grade})`, `
     <form id="interviewEvalForm" onsubmit="submitInterviewEvaluation(event, '${inv.id}', ${Boolean(fromViewModal)})">
@@ -14797,6 +14881,10 @@ async function submitInterviewEvaluation(e, interviewId, returnToViewModal = fal
 
 /* 5) 최종 결과 확정 모달 (선정 / 보류 / 불합격) */
 function openFinalDecisionModal(interviewId, fromViewModal = false) {
+  if (state.data?.currentUser?.role_group !== 'MASTER') {
+    showToast('최종 선정 확정 권한은 임원/부서장(Master)에게만 있습니다. 임원 컨펌 요청을 이용해 주세요.');
+    return;
+  }
   const { interviews = [], projects = [], postings = [] } = state.data || {};
   const inv = interviews.find(i => i.id === interviewId);
   if (!inv) return;
