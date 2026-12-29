@@ -86,6 +86,9 @@ const state = {
     availableDate: '2026-11-20',
     offerStatus: {},             // { [offerId]: 'ACCEPTED' | 'DECLINED' }
     appliedProjectIds: {}        // { [openId]: true }
+  },
+  guestDashboard: {
+    domainFilter: 'ALL'          // 'ALL' | 'PENSION' | 'BOND_FUND' | 'SENIOR'
   }
 };
 
@@ -952,6 +955,45 @@ async function loadState() {
   renderActiveTab();
 }
 
+function isExternalOrGuestViewer() {
+  return state.userId === 'guest_external' || !state.data?.currentUser || state.data.currentUser.role_group === 'EXTERNAL';
+}
+
+function getRoleGnbNavConfig() {
+  const isGuest = state.userId === 'guest_external' || !state.data?.currentUser;
+  const roleGroup = isGuest ? 'GUEST' : (state.data?.currentUser?.role_group || 'MASTER');
+
+  if (roleGroup === 'GUEST') {
+    return {
+      allowedTabs: ['dashboard', 'projects', 'sourcing'],
+      labels: {
+        projects: '프로젝트',
+        sourcing: '구인·소싱'
+      }
+    };
+  }
+  if (roleGroup === 'EXTERNAL') {
+    return {
+      allowedTabs: ['dashboard', 'projects', 'sourcing', 'interviews'],
+      labels: {
+        projects: '프로젝트',
+        sourcing: '구인·소싱',
+        interviews: '내 지원 현황'
+      }
+    };
+  }
+  return {
+    allowedTabs: ['dashboard', 'projects', 'profiles', 'sourcing', 'interviews', 'analytics', 'permissions'],
+    labels: {
+      projects: '프로젝트',
+      profiles: '인재 DB',
+      sourcing: '구인·소싱',
+      interviews: '면접·검증',
+      analytics: '현황·분석'
+    }
+  };
+}
+
 function renderHeaderAndPermissions() {
   const { users, currentUser, permissions } = state.data;
   const select = document.getElementById('userRoleSelect');
@@ -971,6 +1013,33 @@ function renderHeaderAndPermissions() {
   // Update Avatar
   const avatarEl = document.getElementById('currentUserAvatar');
   if (avatarEl) avatarEl.src = getAvatarForId(state.userId);
+
+  // Role-based GNB menu visibility & label isolation (외주 인력 / 비회원 사내 메뉴 차단)
+  const navCfg = getRoleGnbNavConfig();
+  document.querySelectorAll('#mainNav .nav-tab').forEach(btn => {
+    const tabKey = btn.dataset.tab;
+    const isVisible = navCfg.allowedTabs.includes(tabKey);
+    btn.style.display = isVisible ? '' : 'none';
+    btn.hidden = !isVisible;
+    btn.setAttribute('aria-hidden', String(!isVisible));
+    if (isVisible && navCfg.labels[tabKey]) {
+      btn.textContent = navCfg.labels[tabKey];
+    }
+  });
+  ['profiles', 'interviews', 'analytics', 'permissions'].forEach(tabKey => {
+    if (!navCfg.allowedTabs.includes(tabKey)) {
+      const panelEl = document.getElementById(`tab-${tabKey}`);
+      if (panelEl) panelEl.innerHTML = '';
+    }
+  });
+  if (!navCfg.allowedTabs.includes(state.activeTab)) {
+    state.activeTab = 'dashboard';
+    state.selectedProjectId = null;
+    state.selectedProfileId = null;
+    state.selectedPostingId = null;
+    applyTabDomState('dashboard');
+    pushNavigationState(true);
+  }
 
   // Render Right Member/Role Quick Chips (Exact match to 전체 | 나 | 조전무 | 정다음 in 잘됨)
   const chipsContainer = document.getElementById('quickRoleChips');
@@ -1084,6 +1153,15 @@ function applyTabDomState(tabName) {
 }
 
 function switchTab(tabName, options = {}) {
+  const navCfg = getRoleGnbNavConfig();
+  let wasBlocked = false;
+  if (!navCfg.allowedTabs.includes(tabName)) {
+    wasBlocked = true;
+    tabName = 'dashboard';
+    if (!options.silent) {
+      showToast('접근 권한이 없는 메뉴입니다.');
+    }
+  }
   if (tabName === 'projects' && !options.keepProject) {
     state.selectedProjectId = null;
   }
@@ -1096,13 +1174,20 @@ function switchTab(tabName, options = {}) {
   state.activeTab = tabName;
   applyTabDomState(tabName);
   if (!options.fromPopState) {
-    pushNavigationState(Boolean(options.replaceHistory));
+    pushNavigationState(Boolean(options.replaceHistory || wasBlocked));
   }
   renderActiveTab();
 }
 
 function renderActiveTab() {
   if (!state.data) return;
+  const navCfg = getRoleGnbNavConfig();
+  if (!navCfg.allowedTabs.includes(state.activeTab)) {
+    state.activeTab = 'dashboard';
+    state.selectedProfileId = null;
+    applyTabDomState('dashboard');
+    pushNavigationState(true);
+  }
   switch (state.activeTab) {
     case 'dashboard': renderDashboardTab(); break;
     case 'profiles': renderProfilesTab(); break;
@@ -2341,12 +2426,21 @@ function openDeployedPersonnelModal() {
 }
 
 function openAnalyticsFromDashboard(sectionKey = 'UTILIZATION') {
+  if (isExternalOrGuestViewer()) {
+    showToast('현황·분석 메뉴는 사내 구성원 전용입니다.');
+    switchTab('dashboard', { silent: true, replaceHistory: true });
+    return;
+  }
   state.analyticsSection = sectionKey;
   switchTab('analytics');
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function setAnalyticsSection(sectionKey) {
+  if (isExternalOrGuestViewer()) {
+    switchTab('dashboard', { silent: true, replaceHistory: true });
+    return;
+  }
   state.analyticsSection = sectionKey;
   renderAnalyticsTab();
 }
@@ -2354,6 +2448,11 @@ function setAnalyticsSection(sectionKey) {
 function renderAnalyticsTab() {
   const el = document.getElementById('tab-analytics');
   if (!el) return;
+  if (isExternalOrGuestViewer()) {
+    el.innerHTML = '';
+    switchTab('dashboard', { silent: true, replaceHistory: true });
+    return;
+  }
   const activeSec = state.analyticsSection || 'UTILIZATION';
 
   el.innerHTML = `
@@ -4200,8 +4299,13 @@ function renderInternalDashboardTab() {
               ${openReferralPositions.map(pos => {
                 const isReferred = Boolean(intState.referredSlotIds?.[pos.slotId]);
                 const ddayCls = pos.dday <= 10 ? 'urgent' : pos.dday <= 14 ? 'warn' : 'normal';
+                const matchedPost = (state.data.postings || []).find(p => p.slot_id === pos.slotId)
+                  || (state.data.postings || []).find(p => p.project_id === pos.projectId && p.status === 'OPEN');
+                const openDetailHandler = matchedPost
+                  ? `openPostingDetailModal('${matchedPost.id}')`
+                  : `selectProjectDetail('${pos.projectId}')`;
                 return `
-                  <div class="int-open-pos-item">
+                  <div class="int-open-pos-item clickable-card" onclick="${openDetailHandler}" title="클릭하여 공고 상세 보기">
                     <div class="exec-risk-left">
                       <div class="mgr-pipeline-title-line">
                         <span class="mgr-dday-badge ${ddayCls}">D-${pos.dday}</span>
@@ -4212,7 +4316,7 @@ function renderInternalDashboardTab() {
                       </div>
                     </div>
                     <div class="exec-risk-actions">
-                      <button type="button" class="exec-action-btn ${isReferred ? 'green' : 'mgr-propose-btn'}" onclick="handleInternalReferPosition('${pos.slotId}', '${escAttr(pos.client)}', '${escAttr(pos.roleName)}')">
+                      <button type="button" class="exec-action-btn ${isReferred ? 'green' : 'mgr-propose-btn'}" onclick="event.stopPropagation(); handleInternalReferPosition('${pos.slotId}', '${escAttr(pos.client)}', '${escAttr(pos.roleName)}')">
                         ${isReferred ? '추천 완료 ✓' : '지인 추천'}
                       </button>
                     </div>
@@ -4380,6 +4484,7 @@ function renderExternalDashboardTab() {
   const matchingOffers = [
     {
       id: 'ext_offer_1',
+      postingId: 'post_1',
       projectName: '미래에셋증권 퇴직연금 차세대 구축',
       period: '6개월',
       workStyle: '여의도 · 상주',
@@ -4389,6 +4494,7 @@ function renderExternalDashboardTab() {
     },
     {
       id: 'ext_offer_2',
+      postingId: 'post_2',
       projectName: '하나증권 퇴직연금 일임형 로보구축',
       period: '5개월',
       workStyle: '여의도 · 하이브리드',
@@ -4405,6 +4511,7 @@ function renderExternalDashboardTab() {
   const recommendedOpenProjects = [
     {
       id: 'ext_open_1',
+      postingId: 'post_3',
       projectName: 'KB증권 외화채권 시가평가 및 펀드회계',
       role: '금융 코어·배치 연동 개발 (중급/고급)',
       meta: '여의도 · 7개월 · 월 850~920만',
@@ -4412,6 +4519,7 @@ function renderExternalDashboardTab() {
     },
     {
       id: 'ext_open_2',
+      postingId: 'post_4',
       projectName: '신한증권 외화표시펀드 매매 시스템',
       role: '수신/결제 인터페이스 개발 (중급)',
       meta: '여의도 · 6개월 · 월 830~880만',
@@ -4419,6 +4527,7 @@ function renderExternalDashboardTab() {
     },
     {
       id: 'ext_open_3',
+      postingId: 'post_6',
       projectName: '우리은행 퇴직연금 일마감 정산 배치 고도화',
       role: '퇴직연금 정산 배치 개발 (중급)',
       meta: '을지로 · 5개월 · 월 850만 협의',
@@ -4430,6 +4539,7 @@ function renderExternalDashboardTab() {
   const myApplications = [
     {
       id: 'ext_app_1',
+      postingId: 'post_5',
       projectName: 'NH투자증권 연금자산관리 플랫폼 ISP',
       role: '퇴직연금 거래계 코어·연동 개발(중급)',
       stage: '면접 예정',
@@ -4441,6 +4551,7 @@ function renderExternalDashboardTab() {
       .filter(p => Boolean(extState.appliedProjectIds?.[p.id]))
       .map(p => ({
         id: `applied_${p.id}`,
+        postingId: p.postingId,
         projectName: p.projectName,
         role: p.role,
         stage: '서류 검토',
@@ -4589,7 +4700,7 @@ function renderExternalDashboardTab() {
                 const isAccepted = status === 'ACCEPTED';
                 const isDeclined = status === 'DECLINED';
                 return `
-                  <div class="ext-offer-card ${isAccepted ? 'is-accepted' : isDeclined ? 'is-declined' : ''}">
+                  <div class="ext-offer-card clickable-card ${isAccepted ? 'is-accepted' : isDeclined ? 'is-declined' : ''}" onclick="openPostingDetailModal('${offer.postingId}')" title="클릭하여 공고 상세 내용 보기">
                     <div class="ext-offer-main">
                       <div class="ext-offer-top-line">
                         <strong class="ext-offer-title">${offer.projectName}</strong>
@@ -4614,10 +4725,10 @@ function renderExternalDashboardTab() {
                       ` : isDeclined ? `
                         <span class="ext-declined-badge">거절됨</span>
                       ` : `
-                        <button type="button" class="ext-accept-btn" onclick="handleExternalOfferAction('${offer.id}', 'ACCEPTED')">
+                        <button type="button" class="ext-accept-btn" onclick="event.stopPropagation(); handleExternalOfferAction('${offer.id}', 'ACCEPTED')">
                           제안 수락
                         </button>
-                        <button type="button" class="ext-decline-btn" onclick="handleExternalOfferAction('${offer.id}', 'DECLINED')">
+                        <button type="button" class="ext-decline-btn" onclick="event.stopPropagation(); handleExternalOfferAction('${offer.id}', 'DECLINED')">
                           정중히 거절
                         </button>
                       `}
@@ -4640,7 +4751,7 @@ function renderExternalDashboardTab() {
 
             <div class="ext-app-list">
               ${myApplications.map(app => `
-                <div class="ext-app-row">
+                <div class="ext-app-row clickable-card" onclick="openPostingDetailModal('${app.postingId}')" title="클릭하여 공고 상세 내용 보기">
                   <div class="ext-app-left">
                     <div class="ext-app-top-line">
                       <span class="zal-status-pill ${app.stageTone}">${app.stage}</span>
@@ -4654,7 +4765,7 @@ function renderExternalDashboardTab() {
                   </div>
                   <div class="ext-app-action">
                     ${app.canInspectSchedule ? `
-                      <button type="button" class="exec-action-btn mgr-schedule-btn" onclick="openExternalInterviewScheduleModal('${escAttr(app.projectName)}', '${escAttr(app.dateText)}', '${escAttr(app.role)}')">
+                      <button type="button" class="exec-action-btn mgr-schedule-btn" onclick="event.stopPropagation(); openExternalInterviewScheduleModal('${escAttr(app.projectName)}', '${escAttr(app.dateText)}', '${escAttr(app.role)}')">
                         면접 일정 확인
                       </button>
                     ` : `
@@ -4722,7 +4833,7 @@ function renderExternalDashboardTab() {
               ${recommendedOpenProjects.map(item => {
                 const isApplied = Boolean(extState.appliedProjectIds?.[item.id]);
                 return `
-                  <div class="int-open-pos-item">
+                  <div class="int-open-pos-item clickable-card" onclick="openPostingDetailModal('${item.postingId}')" title="클릭하여 공고 상세 내용 보기">
                     <div class="exec-risk-left">
                       <div class="mgr-pipeline-title-line">
                         <span class="zal-status-pill blue" style="padding:1px 7px; font-size:11px;">적합 ${item.matchPct}%</span>
@@ -4732,7 +4843,7 @@ function renderExternalDashboardTab() {
                       <div class="ext-open-pos-meta">${item.meta}</div>
                     </div>
                     <div class="exec-risk-actions">
-                      <button type="button" class="exec-action-btn ${isApplied ? 'green' : 'mgr-propose-btn'}" onclick="handleExternalOneClickApply('${item.id}', '${escAttr(item.projectName)}')">
+                      <button type="button" class="exec-action-btn ${isApplied ? 'green' : 'mgr-propose-btn'}" onclick="event.stopPropagation(); handleExternalOneClickApply('${item.id}', '${escAttr(item.projectName)}')">
                         ${isApplied ? '지원 완료 ✓' : '원클릭 지원'}
                       </button>
                     </div>
@@ -4761,8 +4872,167 @@ function renderExternalDashboardTab() {
   `;
 }
 
+function setGuestDomainFilter(filterKey) {
+  if (!state.guestDashboard) state.guestDashboard = { domainFilter: 'ALL' };
+  state.guestDashboard.domainFilter = filterKey;
+  renderDashboardTab();
+}
+
+function renderGuestDashboardTab() {
+  const { postings = [] } = state.data || {};
+  const el = document.getElementById('tab-dashboard');
+  const gState = state.guestDashboard || { domainFilter: 'ALL' };
+
+  const openPostings = postings.filter(p => p.status === 'OPEN');
+  const enrichedOpen = openPostings.map(post => ({
+    post,
+    meta: typeof getPostingEnrichedMeta === 'function' ? getPostingEnrichedMeta(post) : {
+      cleanTitle: post.title,
+      clientName: '금융권 고객사',
+      dDay: 14,
+      isUrgent: false,
+      dDayBadgeText: '모집중'
+    }
+  })).sort((a, b) => a.meta.dDay - b.meta.dDay);
+
+  const urgentCount = enrichedOpen.filter(x => x.meta.isUrgent).length;
+  const activeFilter = gState.domainFilter || 'ALL';
+  const filteredPostings = enrichedOpen.filter(({ post }) => {
+    if (activeFilter === 'PENSION') return String(post.required_domain || '').includes('퇴직연금');
+    if (activeFilter === 'BOND_FUND') return /채권|펀드/.test(String(post.required_domain || ''));
+    if (activeFilter === 'SENIOR') return post.required_grade === '특급' || post.required_grade === '고급';
+    return true;
+  });
+
+  el.innerHTML = `
+    <div class="exec-dashboard-wrap">
+      <!-- 1. 상단 헤더 & CTA (비회원 오픈 구인 방문자 전용) -->
+      <div class="exec-greeting-block">
+        <div class="exec-greeting-left">
+          <img src="/zal-will.png" alt="잘될이" class="exec-greeting-mascot" />
+          <div class="exec-greeting-text-wrap">
+            <h2 class="exec-greeting-text">ZAL:잘될 오픈 프로젝트 포털에 오신 것을 환영합니다.</h2>
+            <p class="exec-greeting-sub">현재 공개 모집 ${openPostings.length}건(긴급 투입 ${urgentCount}건) · 회원가입 없이 금융권 차세대·플랫폼 프로젝트에 바로 간편 지원하실 수 있어요.</p>
+          </div>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span class="zal-status-pill gray" style="height:34px; padding:0 12px;">비회원 열람 모드</span>
+          <button type="button" class="btn btn-primary" style="min-width:196px; height:42px; padding:0 16px; font-size:14.5px; font-weight:700; box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; gap:6px;" onclick="openNewTalentModal()">
+            ${svgIcon('file', 15)} 이력서 간편 등록 (AI)
+          </button>
+        </div>
+      </div>
+
+      <!-- 2. 메인 영역 (좌측 65% 공개 공고 / 우측 35% 비회원 안내) -->
+      <div class="mgr-quad-grid">
+        <!-- LEFT 65% COLUMN: 공개 모집 중인 오픈 프로젝트 -->
+        <div class="exec-masonry-col">
+          <section class="exec-widget-card">
+            <div class="exec-widget-header mgr-widget-header-wrap">
+              <div class="exec-widget-title-row">
+                <h3 class="exec-widget-title">공개 모집 중인 오픈 프로젝트</h3>
+                <span class="zal-status-pill blue">총 ${filteredPostings.length}건</span>
+              </div>
+              <div class="tl-seg-control">
+                <button type="button" class="tl-seg-btn ${activeFilter === 'ALL' ? 'active' : ''}" onclick="setGuestDomainFilter('ALL')">전체(${openPostings.length})</button>
+                <button type="button" class="tl-seg-btn ${activeFilter === 'PENSION' ? 'active' : ''}" onclick="setGuestDomainFilter('PENSION')">퇴직연금</button>
+                <button type="button" class="tl-seg-btn ${activeFilter === 'BOND_FUND' ? 'active' : ''}" onclick="setGuestDomainFilter('BOND_FUND')">채권·펀드</button>
+                <button type="button" class="tl-seg-btn ${activeFilter === 'SENIOR' ? 'active' : ''}" onclick="setGuestDomainFilter('SENIOR')">특급/고급</button>
+              </div>
+            </div>
+
+            <div class="ext-offer-list">
+              ${filteredPostings.map(({ post, meta }) => `
+                <div class="ext-offer-card clickable-card" onclick="openPostingDetailModal('${post.id}')" title="클릭하여 공고 상세 내용 보기">
+                  <div class="ext-offer-main">
+                    <div class="ext-offer-top-line">
+                      <span class="mgr-dday-badge ${meta.isUrgent ? 'urgent' : 'normal'}">${meta.isUrgent ? `긴급 D-${meta.dDay}` : `D-${meta.dDay}`}</span>
+                      <strong class="ext-offer-title">${meta.cleanTitle}</strong>
+                    </div>
+                    <div class="ext-offer-role">${meta.clientName} · ${post.role_name} (${post.required_grade})</div>
+                    <div class="ext-offer-meta-chips">
+                      <span class="ext-meta-chip">${svgIcon('clock', 12)} ${post.period || '기간 협의'}</span>
+                      <span class="ext-meta-chip">${svgIcon('pin', 12)} ${post.work_location || '서울 여의도'}</span>
+                      <span class="ext-meta-chip">${svgIcon('dollar', 12)} 단가 <strong>경력별 협의</strong></span>
+                    </div>
+                    <div class="int-skill-tags" style="margin-top:4px;">
+                      ${(post.required_skills || []).slice(0, 4).map(sk => `<span class="int-skill-chip">${sk}</span>`).join('')}
+                    </div>
+                  </div>
+                  <div class="ext-offer-actions">
+                    <button type="button" class="ext-accept-btn" onclick="event.stopPropagation(); openEasyApplyModal('${post.id}')">
+                      간편 지원
+                    </button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+        </div>
+
+        <!-- RIGHT 35% COLUMN: 비회원 이력서 등록 & 지원 절차 안내 -->
+        <div class="exec-masonry-col">
+          <section class="exec-widget-card">
+            <div class="exec-widget-header">
+              <div class="exec-widget-title-row">
+                <h3 class="exec-widget-title">비회원 AI 이력서 간편 등록</h3>
+              </div>
+              <span class="zal-status-pill green">무료 · 1분 완료</span>
+            </div>
+            <div class="int-profile-summary-card">
+              <p style="font-size:13px; color:#475569; line-height:1.6; margin:0;">
+                별도 회원가입 없이 이력서(PDF·DOCX)를 업로드하면 AI가 경력·기술 스택을 자동 추출하여 적합한 금융권 프로젝트 매칭 제안을 보내드립니다.
+              </p>
+              <button type="button" class="btn btn-primary" style="width:100%; height:40px; font-size:13.5px; font-weight:700; display:inline-flex; align-items:center; justify-content:center; gap:6px;" onclick="openNewTalentModal()">
+                ${svgIcon('file', 15)} AI 이력서 간편 등록하기
+              </button>
+            </div>
+          </section>
+
+          <section class="exec-widget-card">
+            <div class="exec-widget-header">
+              <div class="exec-widget-title-row">
+                <h3 class="exec-widget-title">비회원 간편 지원 절차</h3>
+              </div>
+            </div>
+            <div class="guest-step-list">
+              <div class="guest-step-item">
+                <span class="guest-step-num">01</span>
+                <div>
+                  <strong>공고 선택 · 30초 간편 지원</strong>
+                  <span>원하는 프로젝트에서 [간편 지원]을 눌러 기본 정보와 이력서를 제출합니다.</span>
+                </div>
+              </div>
+              <div class="guest-step-item">
+                <span class="guest-step-num">02</span>
+                <div>
+                  <strong>담당 매니저 신속 서류 검토</strong>
+                  <span>접수 후 영업일 1일 이내에 도메인·경력 적합성을 검토하여 연락드립니다.</span>
+                </div>
+              </div>
+              <div class="guest-step-item">
+                <span class="guest-step-num">03</span>
+                <div>
+                  <strong>화상 면접 · 프로젝트 투입 확정</strong>
+                  <span>실무 화상 면접 진행 후 조건 협의 및 프로젝트 투입이 최종 확정됩니다.</span>
+                </div>
+              </div>
+            </div>
+            <div style="font-size:11.5px; color:#94a3b8; line-height:1.5; padding-top:8px; border-top:1px solid #f1f5f9;">
+              ※ 비회원 모드에서는 공개 모집 포지션만 열람 가능하며, 사내 인력·내부 가동률·타 지원자 정보는 완전히 보호됩니다.
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function renderDashboardTab() {
-  const currentRoleGroup = state.data?.currentUser?.role_group || (state.userId === 'u_manager' ? 'MANAGER' : state.userId === 'u_internal_pl' || state.userId === 'u_internal_dev' ? 'INTERNAL' : state.userId === 'u_external' || state.userId === 'guest_external' ? 'EXTERNAL' : 'MASTER');
+  if (state.userId === 'guest_external' || !state.data?.currentUser) {
+    return renderGuestDashboardTab();
+  }
+  const currentRoleGroup = state.data?.currentUser?.role_group || (state.userId === 'u_manager' ? 'MANAGER' : state.userId === 'u_internal_pl' || state.userId === 'u_internal_dev' ? 'INTERNAL' : state.userId === 'u_external' ? 'EXTERNAL' : 'MASTER');
   if (currentRoleGroup === 'MANAGER') {
     return renderManagerDashboardTab();
   }
@@ -5878,6 +6148,11 @@ function renderProfileCardsHtml() {
 function renderProfilesTab() {
   const { profiles, permissions, currentUser } = state.data;
   const el = document.getElementById('tab-profiles');
+  if (isExternalOrGuestViewer()) {
+    if (el) el.innerHTML = '';
+    switchTab('dashboard', { silent: true, replaceHistory: true });
+    return;
+  }
   const f = state.profileFilters;
 
   const selectedProf = state.selectedProfileId
@@ -6558,6 +6833,14 @@ async function extractClientSideDocumentText(file) {
 
 function escAttr(v) {
   return String(v || '').replace(/"/g, '&quot;');
+}
+
+function escHtml(v) {
+  return String(v || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 function renderStdCompanyRow(item = {}) {
@@ -7559,19 +7842,21 @@ function renderProjectHeaderSplitContent(prj, options = {}) {
 
           <div class="prj-split-title-row">
             <h3 class="prj-split-title">${prj.name}</h3>
-            <button
-              type="button"
-              class="prj-title-gear-btn"
-              onclick="event.stopPropagation(); openEditProjectModal('${prj.id}')"
-              title="프로젝트 및 TO 포지션 정보 수정"
-              aria-label="프로젝트 수정"
-            >
-              ${svgIcon('settings', 16)}
-            </button>
+            ${!isExternalOrGuestViewer() ? `
+              <button
+                type="button"
+                class="prj-title-gear-btn"
+                onclick="event.stopPropagation(); openEditProjectModal('${prj.id}')"
+                title="프로젝트 및 TO 포지션 정보 수정"
+                aria-label="프로젝트 수정"
+              >
+                ${svgIcon('settings', 16)}
+              </button>
+            ` : ''}
           </div>
 
           <div class="prj-metrics-bar">
-            <span class="metric-item">단가 가이드 <strong>${prj.budget_rate_info}</strong></span>
+            <span class="metric-item">단가 가이드 <strong>${isExternalOrGuestViewer() ? '경력별 협의 (비공개)' : prj.budget_rate_info}</strong></span>
             <span class="prj-metrics-divider"></span>
             <span class="metric-item">수행 기간 <strong>${periodText}</strong></span>
             <span class="prj-metrics-divider"></span>
@@ -7687,8 +7972,8 @@ function resolvePostingApplicants(post) {
     : (Array.isArray(post.applicants) && post.applicant_count === 0 ? [] : (defaultMap[post.id] || []));
 
   const { interviews = [], profiles = [], currentUser, permissions } = state.data || {};
-  const isExternalGuest = currentUser?.role_group === 'EXTERNAL';
-  const canViewSensitive = Boolean(permissions?.can_view_sensitive_info) && currentUser?.role_group !== 'INTERNAL';
+  const isExternalGuest = isExternalOrGuestViewer();
+  const canViewSensitive = Boolean(permissions?.can_view_sensitive_info) && currentUser?.role_group !== 'INTERNAL' && !isExternalGuest;
   const budgetRange = parsePostingRateRange(post.rate_guide);
   const reqSkills = Array.isArray(post.required_skills) ? post.required_skills : ['Java', 'Oracle'];
 
@@ -7916,8 +8201,8 @@ function buildPostingFunnelTabItems(post, meta, activeTab) {
   const { applicants, sentCount, openedCount } = meta;
   const sortedApps = [...applicants].sort((a, b) => b.matchPct - a.matchPct);
   const { profiles = [], permissions, currentUser } = state.data || {};
-  const canViewSensitive = Boolean(permissions?.can_view_sensitive_info) && currentUser?.role_group !== 'INTERNAL';
-  const isExternalGuest = currentUser?.role_group === 'EXTERNAL';
+  const isExternalGuest = isExternalOrGuestViewer();
+  const canViewSensitive = Boolean(permissions?.can_view_sensitive_info) && currentUser?.role_group !== 'INTERNAL' && !isExternalGuest;
   const externalProfiles = profiles.filter(p => !p.is_internal);
 
   // Additional pool candidates who were invited or viewed the posting but haven't applied yet
@@ -8024,6 +8309,16 @@ function buildPostingFunnelTabItems(post, meta, activeTab) {
 }
 
 function renderPostingApplicantBox(post, options = {}) {
+  if (isExternalOrGuestViewer()) {
+    return `
+      <div class="src-applicant-pipeline-box" onclick="event.stopPropagation();" style="padding:10px 12px; background:#f8fafc; border-radius:10px; border:1px solid #e2e8f0; font-size:12px; color:#64748b; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+        <span>공개 모집 중 · 단가 및 타 지원자 정보는 비공개입니다.</span>
+        ${post.status === 'OPEN' ? `
+          <button type="button" class="exec-action-btn mgr-confirm-btn" onclick="openEasyApplyModal('${post.id}')">간편 지원</button>
+        ` : ''}
+      </div>
+    `;
+  }
   const meta = getPostingEnrichedMeta(post);
   const { applicants, sentCount, openedCount, appliedCount, interviewCount, unreviewedCount } = meta;
   const permissions = state.data?.permissions || {};
@@ -10725,7 +11020,8 @@ function renderProjectDetailView(el, prj, postings, interviews, templates, permi
       `}
     </div>
 
-    <!-- 해당 프로젝트 지원자 인터뷰 섹션 (타이틀 인라인 드롭다운 필터) -->
+    ${!isExternalOrGuestViewer() ? `
+    <!-- 해당 프로젝트 지원자 인터뷰 섹션 (타이틀 인라인 드롭다운 필터 — 사내 전용) -->
     ${(() => {
       const stageOptions = [
         { key: 'ALL', label: '전체', count: projectInterviews.length },
@@ -10782,6 +11078,7 @@ function renderProjectDetailView(el, prj, postings, interviews, templates, permi
         </div>
       `}
     </div>
+    ` : ''}
   `;
 }
 
@@ -12237,7 +12534,7 @@ function renderSourcingPostingCard(post, permissions, currentUser) {
         </div>
         <div class="src-spec-row">
           <span class="src-spec-label">${svgIcon('dollar', 14)} 단가가이드</span>
-          <span class="src-spec-val highlight-rate">${post.rate_guide}</span>
+          <span class="src-spec-val ${isExternalOrGuestViewer() ? '' : 'highlight-rate'}">${isExternalOrGuestViewer() ? '경력별 협의 (비공개)' : post.rate_guide}</span>
         </div>
         <div class="src-spec-row">
           <span class="src-spec-label">${svgIcon('code', 14)} 필수스킬</span>
@@ -12383,7 +12680,7 @@ function renderSourcingListTableHtml(filteredPostings, permissions, currentUser)
                 <td>
                   <div style="font-size:13px; font-weight:700; color:#0f172a;">${post.period}</div>
                   <div style="font-size:12px; color:#475569; margin-top:2px;">근무지: ${post.work_location}</div>
-                  <div style="font-size:12.5px; font-weight:700; color:#2563eb; margin-top:3px;">${post.rate_guide}</div>
+                  <div style="font-size:12.5px; font-weight:700; color:${isExternalOrGuestViewer() ? '#64748b' : '#2563eb'}; margin-top:3px;">${isExternalOrGuestViewer() ? '경력별 협의 (비공개)' : post.rate_guide}</div>
                 </td>
                 <td onclick="event.stopPropagation(); openSourcingFunnelHistoryModal('${post.id}')">
                   <div class="src-table-funnel-box" title="클릭하여 소싱 발송·응답 상세 보기">
@@ -12752,7 +13049,7 @@ function renderPostingDetailPageView(el, post, permissions, currentUser) {
         <button type="button" class="btn btn-outline" style="height:40px; padding:0 14px; font-size:13.5px; font-weight:600; display:inline-flex; align-items:center; gap:6px;" onclick="copyPostingWebLink('${post.id}')">
           ${svgIcon('link', 14)} 웹 링크 복사
         </button>
-        ${meta.applicants.length >= 2 ? `
+        ${!isExternalOrGuestViewer() && meta.applicants.length >= 2 ? `
           <button type="button" class="btn btn-outline" style="height:40px; padding:0 14px; font-size:13.5px; font-weight:600; display:inline-flex; align-items:center; gap:6px;" onclick="openPostingApplicantsCompareModal('${post.id}')">
             ${svgIcon('users', 14)} 지원자 후보 비교 (${meta.applicants.length}명)
           </button>
@@ -12798,46 +13095,50 @@ function renderPostingDetailPageView(el, post, permissions, currentUser) {
           </div>
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
             <div style="font-size:20px; font-weight:800; color:#0f172a; line-height:1.35;">${meta.cleanTitle}</div>
-            <button
-              type="button"
-              style="width:30px; height:30px; padding:0; border:none; border-radius:8px; background:transparent; color:#64748b; display:inline-flex; align-items:center; justify-content:center; cursor:pointer;"
-              onmouseenter="this.style.color='#0f172a'; this.style.background='#e2e8f0';"
-              onmouseleave="this.style.color='#64748b'; this.style.background='transparent';"
-              onclick="openEditPostingModal('${post.id}')"
-              title="구인 공고 조건 수정"
-              aria-label="구인 공고 조건 수정"
-            >
-              ${svgIcon('settings', 17)}
-            </button>
+            ${permissions.can_manage_postings ? `
+              <button
+                type="button"
+                style="width:30px; height:30px; padding:0; border:none; border-radius:8px; background:transparent; color:#64748b; display:inline-flex; align-items:center; justify-content:center; cursor:pointer;"
+                onmouseenter="this.style.color='#0f172a'; this.style.background='#e2e8f0';"
+                onmouseleave="this.style.color='#64748b'; this.style.background='transparent';"
+                onclick="openEditPostingModal('${post.id}')"
+                title="구인 공고 조건 수정"
+                aria-label="구인 공고 조건 수정"
+              >
+                ${svgIcon('settings', 17)}
+              </button>
+            ` : ''}
           </div>
           <div style="font-size:13px; color:#475569; margin-top:6px;">
             등록일: <strong>${post.created_at} (${meta.elapsedDays}일 경과)</strong> · 담당 역할: <strong>${post.role_name}</strong>
           </div>
         </div>
 
-        <!-- 소싱 퍼널 요약 박스 -->
-        <div class="src-funnel-strip" style="min-width:320px; margin:0;" onclick="openSourcingFunnelHistoryModal('${post.id}')">
-          <div class="src-funnel-step clickable">
-            <span class="src-funnel-icon">${svgIcon('target', 13)}</span>
-            <span class="src-funnel-name">타겟발송</span>
-            <strong class="src-funnel-num">${meta.sentCount}건</strong>
+        ${!isExternalOrGuestViewer() ? `
+          <!-- 소싱 퍼널 요약 박스 -->
+          <div class="src-funnel-strip" style="min-width:320px; margin:0;" onclick="openSourcingFunnelHistoryModal('${post.id}')">
+            <div class="src-funnel-step clickable">
+              <span class="src-funnel-icon">${svgIcon('target', 13)}</span>
+              <span class="src-funnel-name">타겟발송</span>
+              <strong class="src-funnel-num">${meta.sentCount}건</strong>
+            </div>
+            <span class="src-funnel-arrow">&rarr;</span>
+            <div class="src-funnel-step">
+              <span class="src-funnel-name">열람</span>
+              <strong class="src-funnel-num">${meta.openedCount}명</strong>
+            </div>
+            <span class="src-funnel-arrow">&rarr;</span>
+            <div class="src-funnel-step active">
+              <span class="src-funnel-name">참여신청</span>
+              <strong class="src-funnel-num highlight">${meta.appliedCount}명</strong>
+            </div>
+            <span class="src-funnel-arrow">&rarr;</span>
+            <div class="src-funnel-step done">
+              <span class="src-funnel-name">면접·검증</span>
+              <strong class="src-funnel-num">${meta.interviewCount}명</strong>
+            </div>
           </div>
-          <span class="src-funnel-arrow">&rarr;</span>
-          <div class="src-funnel-step">
-            <span class="src-funnel-name">열람</span>
-            <strong class="src-funnel-num">${meta.openedCount}명</strong>
-          </div>
-          <span class="src-funnel-arrow">&rarr;</span>
-          <div class="src-funnel-step active">
-            <span class="src-funnel-name">참여신청</span>
-            <strong class="src-funnel-num highlight">${meta.appliedCount}명</strong>
-          </div>
-          <span class="src-funnel-arrow">&rarr;</span>
-          <div class="src-funnel-step done">
-            <span class="src-funnel-name">면접·검증</span>
-            <strong class="src-funnel-num">${meta.interviewCount}명</strong>
-          </div>
-        </div>
+        ` : ''}
       </div>
 
       <div class="form-grid" style="margin-bottom:0;">
@@ -12848,8 +13149,8 @@ function renderPostingDetailPageView(el, post, permissions, currentUser) {
         </div>
         <div style="padding:16px 18px; border:1px solid #e2e8f0; border-radius:14px;">
           <div style="font-size:13px; color:#64748b; margin-bottom:6px;">단가 가이드 · 계약 형태</div>
-          <div style="font-size:16px; font-weight:700; color:#2563eb;">${post.rate_guide}</div>
-          <div style="font-size:13.5px; color:#475569; margin-top:4px;">발주 고객사: ${prj ? prj.client : meta.clientName} (${prj?.contract_type || '일괄도급'})</div>
+          <div style="font-size:16px; font-weight:700; color:${isExternalOrGuestViewer() ? '#475569' : '#2563eb'};">${isExternalOrGuestViewer() ? '경력별 협의 (비공개)' : post.rate_guide}</div>
+          <div style="font-size:13.5px; color:#475569; margin-top:4px;">발주 고객사: ${prj ? prj.client : meta.clientName}${isExternalOrGuestViewer() ? '' : ` (${prj?.contract_type || '일괄도급'})`}</div>
         </div>
       </div>
 
@@ -12865,7 +13166,16 @@ function renderPostingDetailPageView(el, post, permissions, currentUser) {
         </ul>
       </div>
 
-      ${renderPostingApplicantsListSection(post, permissions, currentUser)}
+      ${!isExternalOrGuestViewer() ? renderPostingApplicantsListSection(post, permissions, currentUser) : `
+        <div style="padding:18px 20px; border:1px solid #e2e8f0; border-radius:14px; background:#f8fafc; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+          <div style="font-size:13px; color:#475569;">
+            ※ 외부 인력 및 비회원 모드에서는 단가·계약 형태 및 타 지원자 정보가 비공개 처리됩니다.
+          </div>
+          ${post.status === 'OPEN' ? `
+            <button type="button" class="btn btn-primary btn-sm" onclick="openEasyApplyModal('${post.id}')">간편 지원하기</button>
+          ` : ''}
+        </div>
+      `}
     </div>
   `;
 }
@@ -13774,6 +14084,39 @@ function openEasyApplyModal(postingId) {
         </div>
       </div>
 
+      <div class="form-field" style="margin-bottom:14px;">
+        <label>이력서 / 경력기술서 첨부 <span style="font-weight:500; color:#64748b;">(PDF · DOCX · PPTX · HWP · XLSX)</span></label>
+        <input
+          type="file"
+          id="easyApplyResumeInput"
+          name="resume_file"
+          accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.hwp,.hwpx,.txt"
+          style="display:none;"
+          onchange="handleEasyApplyResumeChange(event)"
+        />
+        <input type="hidden" id="easyApplyResumeFileName" name="resume_file_name" value="" />
+        <div
+          id="easyApplyUploadBox"
+          class="easy-apply-upload-box"
+          onclick="document.getElementById('easyApplyResumeInput')?.click()"
+          ondragover="event.preventDefault(); this.classList.add('is-dragover');"
+          ondragleave="this.classList.remove('is-dragover');"
+          ondrop="handleEasyApplyResumeDrop(event)"
+        >
+          <div id="easyApplyUploadEmpty" class="easy-apply-upload-empty">
+            <div class="easy-apply-upload-icon">${svgIcon('file', 20)}</div>
+            <div class="easy-apply-upload-text">
+              <strong>이력서 파일을 여기에 끌어다 놓거나 클릭하여 첨부하세요</strong>
+              <span>PDF, DOCX, PPTX, HWP, XLSX 지원 · 최대 20MB · 첨부 시 AI가 경력·기술 스택을 자동 추출합니다.</span>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" onclick="event.stopPropagation(); document.getElementById('easyApplyResumeInput')?.click()">
+              파일 선택
+            </button>
+          </div>
+          <div id="easyApplyUploadSelected" class="easy-apply-upload-selected" style="display:none;"></div>
+        </div>
+      </div>
+
       <div class="form-field" style="margin-bottom:12px;">
         <label>보유 스킬 및 핵심 수행이력 요약</label>
         <textarea class="textarea" name="resume_summary">${post.required_domain} 차세대 원장/배치 개발 11년차. ${post.required_skills.join(', ')} 실무 다수 수행.</textarea>
@@ -13794,9 +14137,80 @@ function openEasyApplyModal(postingId) {
   `);
 }
 
+function applyEasyApplyResumeFile(file) {
+  if (!file) return;
+  const box = document.getElementById('easyApplyUploadBox');
+  const emptyEl = document.getElementById('easyApplyUploadEmpty');
+  const selectedEl = document.getElementById('easyApplyUploadSelected');
+  const hiddenInput = document.getElementById('easyApplyResumeFileName');
+  if (!box || !emptyEl || !selectedEl) return;
+
+  const sizeKb = Math.max(1, Math.round(file.size / 1024));
+  const sizeLabel = sizeKb >= 1024 ? `${(sizeKb / 1024).toFixed(1)} MB` : `${sizeKb} KB`;
+  if (hiddenInput) hiddenInput.value = file.name;
+
+  box.classList.add('has-file');
+  emptyEl.style.display = 'none';
+  selectedEl.style.display = 'flex';
+  selectedEl.innerHTML = `
+    <div class="easy-apply-file-info">
+      <div class="easy-apply-file-icon">${svgIcon('file', 18)}</div>
+      <div class="easy-apply-file-meta">
+        <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
+          <strong>${escHtml(file.name)}</strong>
+          <span class="zal-status-pill green" style="font-size:11px; padding:1px 7px;">✓ AI 파싱 대기</span>
+        </div>
+        <span>${sizeLabel} · 제출 시 경력·보유 스킬이 자동 추출되어 통합 인재 DB에 반영됩니다.</span>
+      </div>
+    </div>
+    <div class="easy-apply-file-actions">
+      <button type="button" class="btn btn-outline btn-sm" onclick="event.stopPropagation(); document.getElementById('easyApplyResumeInput')?.click()">변경</button>
+      <button type="button" class="btn btn-outline btn-sm" onclick="event.stopPropagation(); clearEasyApplyResumeFile()">삭제</button>
+    </div>
+  `;
+  showToast(`📎 '${file.name}' 이력서가 첨부되었습니다. (AI 자동 파싱 준비 완료)`);
+}
+
+function handleEasyApplyResumeChange(event) {
+  const file = event?.target?.files?.[0];
+  if (file) applyEasyApplyResumeFile(file);
+}
+
+function handleEasyApplyResumeDrop(event) {
+  event.preventDefault();
+  const box = document.getElementById('easyApplyUploadBox');
+  if (box) box.classList.remove('is-dragover');
+  const file = event?.dataTransfer?.files?.[0];
+  if (!file) return;
+  const input = document.getElementById('easyApplyResumeInput');
+  if (input && typeof DataTransfer !== 'undefined') {
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    input.files = dt.files;
+  }
+  applyEasyApplyResumeFile(file);
+}
+
+function clearEasyApplyResumeFile() {
+  const input = document.getElementById('easyApplyResumeInput');
+  const hiddenInput = document.getElementById('easyApplyResumeFileName');
+  const box = document.getElementById('easyApplyUploadBox');
+  const emptyEl = document.getElementById('easyApplyUploadEmpty');
+  const selectedEl = document.getElementById('easyApplyUploadSelected');
+  if (input) input.value = '';
+  if (hiddenInput) hiddenInput.value = '';
+  if (box) box.classList.remove('has-file');
+  if (emptyEl) emptyEl.style.display = 'flex';
+  if (selectedEl) {
+    selectedEl.style.display = 'none';
+    selectedEl.innerHTML = '';
+  }
+}
+
 async function submitEasyApply(e, postingId) {
   e.preventDefault();
   const fd = new FormData(e.target);
+  const attachedFileName = fd.get('resume_file_name') || '';
   await apiCall('/api/postings/apply', 'POST', {
     posting_id: postingId,
     candidate_name: fd.get('candidate_name'),
@@ -13807,11 +14221,18 @@ async function submitEasyApply(e, postingId) {
     candidate_email: fd.get('candidate_email'),
     desired_rate: Number(fd.get('desired_rate')),
     recommender: fd.get('recommender'),
+    resume_file_name: attachedFileName,
     resume_summary: fd.get('resume_summary'),
     create_profile_in_db: fd.get('create_profile_in_db') === 'on'
   });
   closeModal();
-  showToast('지원이 접수되었습니다! 구인·소싱 지원자 목록에서 프로필 검토 후 인터뷰 요청을 발송할 수 있습니다.');
+  if (isExternalOrGuestViewer()) {
+    showToast(attachedFileName
+      ? `지원이 접수되었습니다! 첨부된 '${attachedFileName}' 이력서가 AI 파싱 처리되며 담당 매니저가 빠르게 연락드립니다.`
+      : '지원이 접수되었습니다! 담당 매니저 서류 검토 후 영업일 1일 이내에 연락드립니다.');
+  } else {
+    showToast('지원이 접수되었습니다! 구인·소싱 지원자 목록에서 프로필 검토 후 인터뷰 요청을 발송할 수 있습니다.');
+  }
   await loadState();
 }
 
@@ -14024,6 +14445,12 @@ function renderInterviewsTab() {
   const { permissions, currentUser } = state.data;
   const el = document.getElementById('tab-interviews');
   if (!el) return;
+  const isGuest = state.userId === 'guest_external' || !currentUser;
+  if (isGuest) {
+    el.innerHTML = '';
+    switchTab('dashboard', { silent: true, replaceHistory: true });
+    return;
+  }
   const ivf = state.interviewFilters || {};
 
   const scopedInterviews = getRoleScopedInterviews();
@@ -15918,6 +16345,15 @@ document.addEventListener('DOMContentLoaded', () => {
       state.selectedProjectId = prjParam;
       state.selectedProfileId = profParam;
       state.selectedPostingId = postParam;
+    }
+    const navCfg = getRoleGnbNavConfig();
+    if (!navCfg.allowedTabs.includes(state.activeTab)) {
+      state.activeTab = 'dashboard';
+      state.selectedProjectId = null;
+      state.selectedProfileId = null;
+      state.selectedPostingId = null;
+      pushNavigationState(true);
+      showToast('접근 권한이 없는 메뉴입니다.');
     }
     applyTabDomState(state.activeTab);
     renderActiveTab();

@@ -9959,6 +9959,8 @@ button, input, select, textarea {
   grid-template-columns: minmax(0, 65fr) minmax(360px, 35fr);
   gap: 16px;
   align-items: start;
+  position: relative;
+  z-index: 2;
 }
 
 @media (max-width: 1120px) {
@@ -11454,4 +11456,186 @@ button, input, select, textarea {
 .ext-history-banner-left span {
   font-size: 12px;
   color: #64748b;
+}
+
+/* Guest (오픈 구인 방문자 - 비회원) Process Steps */
+.guest-step-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.guest-step-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.guest-step-num {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: #eff6ff;
+  border: 1px solid #dbeafe;
+  color: #2563eb;
+  font-size: 11.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.guest-step-item strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 800;
+  color: #0f172a;
+  margin-bottom: 2px;
+}
+
+.guest-step-item span {
+  display: block;
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.5;
+}
+
+/* Dashboard Clickable Posting Cards */
+.ext-offer-card.clickable-card,
+.ext-app-row.clickable-card,
+.int-open-pos-item.clickable-card {
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+.ext-offer-card.clickable-card:hover,
+.ext-app-row.clickable-card:hover,
+.int-open-pos-item.clickable-card:hover {
+  border-color: #93c5fd;
+  background-color: #f8fbff;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.08);
+}
+
+.ext-offer-card.clickable-card:hover .ext-offer-title,
+.ext-app-row.clickable-card:hover .ext-app-title,
+.int-open-pos-item.clickable-card:hover .int-open-pos-title {
+  color: #1d4ed8;
+}
+
+/* Easy Apply Resume Upload Dropzone */
+.easy-apply-upload-box {
+  border: 1.5px dashed #cbd5e1;
+  border-radius: 12px;
+  background: #f8fafc;
+  padding: 14px 16px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.easy-apply-upload-box:hover,
+.easy-apply-upload-box.is-dragover {
+  border-color: #3b82f6;
+  background: #eff6ff;
+}
+
+.easy-apply-upload-box.has-file {
+  border-style: solid;
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.easy-apply-upload-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.easy-apply-upload-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  color: #2563eb;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.easy-apply-upload-text {
+  flex: 1 1 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.easy-apply-upload-text strong {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.easy-apply-upload-text span {
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.45;
+}
+
+.easy-apply-upload-selected {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.easy-apply-file-info {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.easy-apply-file-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: #dcfce7;
+  color: #15803d;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.easy-apply-file-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.easy-apply-file-meta strong {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #0f172a;
+  word-break: break-all;
+}
+
+.easy-apply-file-meta span {
+  font-size: 12px;
+  color: #475569;
+}
+
+.easy-apply-file-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
